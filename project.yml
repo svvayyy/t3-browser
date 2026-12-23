@@ -1,0 +1,54 @@
+name: T3Browser
+options:
+  bundleIdPrefix: dev.swayyy
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+targets:
+  T3Browser:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.swayyy.t3browser
+        PRODUCT_NAME: T3 Browser
+        PRODUCT_MODULE_NAME: T3Browser
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: 1
+    info:
+      path: App/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: T3 Browser
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        NSHumanReadableCopyright: Unofficial fan project. Not affiliated with T3 Tools, Inc.
+        NSCameraUsageDescription: Websites you allow can use the camera.
+        NSMicrophoneUsageDescription: Websites you allow can use the microphone.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: Web site URL
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [http, https]
+    scheme:
+      testTargets: [T3BrowserTests]
+  T3BrowserTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    dependencies: [{target: T3Browser}]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.swayyy.t3browser.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/T3 Browser.app/Contents/MacOS/T3 Browser"
+        BUNDLE_LOADER: $(TEST_HOST)
