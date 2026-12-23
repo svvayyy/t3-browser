@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var waiting: [URL] = []
     private var escape: Any?
     private var look: NSKeyValueObservation?
+    private var lights: AnyCancellable?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         store = BrowserStore(folder: Self.stateFolder)
@@ -70,19 +72,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.placeTrafficLights()
         // The page holds focus while these are open, so Escape has to be caught before it gets there.
         escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let store = self?.store, event.keyCode == 53, store.menuOpen || store.paletteOpen else { return event }
+            guard let store = self?.store, event.keyCode == 53, store.menuOpen || store.paletteOpen || store.sunsetStart != nil || store.joking else { return event }
+            store.joking = false
+            store.endSunset()
             store.menuOpen = false
             store.paletteOpen = false
             return nil
         }
+        // Black means black: the window buttons go out too.
+        lights = store.$sunsetStart.sink { [weak self] start in
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { self?.window.standardWindowButton(kind)?.alphaValue = start == nil ? 1 : 0 }
+            self?.placeLightsSoon()
+        }
         look = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
-            for delay in [0, 0.1, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.window.placeTrafficLights() } }
+            MainActor.assumeIsolated { self?.placeLightsSoon() }
         }
         waiting.forEach(store.openFromOutside)
         waiting = []
         #if DEBUG
         DebugDriver.start(window: window, store: store)
         #endif
+    }
+
+    /// AppKit moves the buttons a moment after the change that caused it, so check a few times.
+    private func placeLightsSoon() {
+        for delay in [0, 0.02, 0.1, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.window.placeTrafficLights() } }
     }
 
     private static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -160,7 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
+        // No closing real tabs in the middle of the bit.
+        if store.sunsetStart != nil, item.target === self || item.target == nil, item.action != #selector(NSApplication.terminate(_:)) { return false }
+        return switch item.action {
         case #selector(back): store.selected?.canGoBack == true
         case #selector(forward): store.selected?.canGoForward == true
         case #selector(reopenTab): !store.closed.isEmpty

@@ -118,12 +118,15 @@ struct Palette: View {
                         keywords: visit.url.absoluteString) { store.open(visit.url) }
         }, limit: text.isEmpty ? 8 : 12)
         let actions = rank(commands, limit: 12)
+        // Typing the start of a command means the command, not a web search for it.
+        let wantsAction = text.count >= 3 && actions.contains { $0.title.lowercased().hasPrefix(text.lowercased()) }
+        if wantsAction { result.append(("Actions", actions)) }
         if !text.isEmpty, let url = AddressParser.url(for: text) {
             let isSearch = url == AddressParser.search(text)
             result.append(("Go", [PaletteItem(id: "go", icon: isSearch ? "search" : "globe", title: isSearch ? "Search the web for “\(text)”" : "Open \(text)") { store.open(url) }]))
         } else { result.append(("Actions", actions)) }
         result += [("Open tabs", tabs), ("History", history)]
-        if !text.isEmpty { result.append(("Actions", actions)) }
+        if !text.isEmpty, !wantsAction { result.append(("Actions", actions)) }
         return result.filter { !$0.items.isEmpty }
     }
 
@@ -143,6 +146,7 @@ struct Palette: View {
         if let tab = store.selected {
             list.append(PaletteItem(id: "pin", icon: tab.isPinned ? "pin-off" : "pin", title: tab.isPinned ? "Unpin tab" : "Pin tab", keys: "⇧⌘P") { store.togglePin(tab) })
         }
+        list.append(PaletteItem(id: "sunset", icon: "sunset", title: "Sunset this browser", keywords: "shut down kill quit arc farewell") { store.sunset() })
         if !store.closed.isEmpty { list.append(PaletteItem(id: "reopen", icon: "undo-2", title: "Reopen closed tab", keys: "⇧⌘T") { store.reopen() }) }
         for (value, name) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] where value != store.appearance && !query.isEmpty {
             list.append(PaletteItem(id: "look-\(value)", icon: "palette", title: "Appearance: \(name)", keywords: "theme mode") { store.appearance = value })

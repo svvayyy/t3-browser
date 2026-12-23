@@ -50,6 +50,8 @@ struct RootView: View {
                     Palette(top: max(min(window.size.height * 0.25, window.size.height * 0.9 - 420), window.size.height * 0.1, 60))
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
+                if let start = store.sunsetStart { SunsetView(start: start, sidebarWidth: store.sidebarOpen ? width : nil) }
+                if store.joking { JustKidding() }
             }
             .animation(.easeInOut(duration: 0.2), value: store.paletteOpen)
         }

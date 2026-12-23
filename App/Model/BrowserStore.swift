@@ -31,6 +31,8 @@ final class BrowserStore: ObservableObject {
     @Published var paletteOpen = false
     @Published var findOpen = false
     @Published var menuOpen = false
+    @Published private(set) var sunsetStart: Date?
+    @Published var joking = false
     @Published var addressFocus = 0
     @Published var findFocus = 0
     @Published var notice: Notice?
@@ -137,6 +139,19 @@ final class BrowserStore: ObservableObject {
         default: view.pageZoom = Self.zoomSteps.last { $0 < now - 0.001 } ?? now
         }
         objectWillChange.send()
+    }
+
+    func sunset() {
+        guard sunsetStart == nil else { return }
+        paletteOpen = false; menuOpen = false; findOpen = false; joking = false
+        NSApp?.keyWindow?.makeFirstResponder(nil)
+        sunsetStart = Date()
+    }
+
+    func endSunset() {
+        guard sunsetStart != nil else { return }
+        sunsetStart = nil
+        joking = true
     }
 
     func clearHistory() { history = []; closed = [] }

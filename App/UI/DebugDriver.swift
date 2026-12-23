@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AVFoundation
 
 /// Test-only. Debug builds started with `-debugCommands <file>` run the lines in that file, so the app can be checked without screen recording.
 @MainActor
@@ -22,7 +23,8 @@ final class DebugDriver {
                 case "type": value.forEach { key(String($0), 0, [], window) }
                 case "key": let p = value.split(separator: " ").map(String.init); key(named[p[0]]?.0 ?? p[0], named[p[0]]?.1 ?? 0, p.contains("cmd") ? .command : [], window)
                 case "shot": shoot(window, value)
-                case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.isLoaded == true ? store.selected!.webView.pageZoom : 0, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
+                case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.isLoaded == true ? store.selected!.webView.pageZoom : 0, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
+                case "record": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1])
                 case "quit": NSApp.terminate(nil)
                 default: print("unknown", line)
                 }
@@ -52,6 +54,45 @@ final class DebugDriver {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code) { NSApp.postEvent(event, atStart: false) }
+        }
+    }
+
+    /// Films the window from a background queue at up to 60 frames a second. Frame times are real, so playback speed is true.
+    private static func record(_ number: Int, seconds: Double, to path: String) {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return }
+        let capture = unsafeBitCast(symbol, to: Capture.self)
+        DispatchQueue.global(qos: .userInitiated).async {
+            func frame() -> CGImage? { capture(.null, 1 << 3, UInt32(number), 1 | 1 << 3)?.takeRetainedValue() }
+            guard let first = frame() else { return print("capture failed") }
+            let width = first.width & ~1, height = first.height & ~1, url = URL(fileURLWithPath: path)
+            try? FileManager.default.removeItem(at: url)
+            guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return print("capture failed") }
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+                                                                              AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 24_000_000]])
+            input.expectsMediaDataInRealTime = true
+            let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])
+            writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
+            let start = CACurrentMediaTime()
+            var frames = 0, last = -1.0
+            while CACurrentMediaTime() - start < seconds {
+                let time = CACurrentMediaTime() - start
+                if time - last < 1.0 / 60 { usleep(1000); continue }
+                last = time
+                guard input.isReadyForMoreMediaData, let image = frame(), let pool = adaptor.pixelBufferPool else { continue }
+                var made: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
+                guard let buffer = made else { continue }
+                CVPixelBufferLockBaseAddress(buffer, [])
+                let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+                context?.setFillColor(.black); context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                if adaptor.append(buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: 6000)) { frames += 1 }
+            }
+            input.markAsFinished()
+            writer.finishWriting { print("STATE capture", frames, "frames", width, height); fflush(stdout) }
         }
     }
 

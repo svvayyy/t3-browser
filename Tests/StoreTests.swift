@@ -81,3 +81,25 @@ final class FaviconShadeTests: XCTestCase {
         XCTAssertFalse(icon([(.white, whole)]).isOneShade, "a solid square has no shape to keep")
     }
 }
+
+@MainActor
+final class SunsetTests: XCTestCase {
+    func testScriptFinishesTypingAndCountsDownInOrder() {
+        XCTAssertEqual(SunsetScript.typed(0, at: 0), "")
+        for line in SunsetScript.lines.indices { XCTAssertEqual(SunsetScript.typed(line, at: SunsetScript.letterEnd - 1), SunsetScript.lines[line], "readable before it fades") }
+        let seen = stride(from: 0, to: SunsetScript.end, by: 0.05).compactMap(SunsetScript.count(at:))
+        XCTAssertEqual(seen.reduce(into: [Int]()) { if $0.last != $1 { $0.append($1) } }, [0, 1, 2])
+    }
+
+    func testSunsetNeverTouchesTabs() {
+        let store = BrowserStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("sunset-\(UUID())"))
+        store.newTab(URL(string: "about:blank#a")!)
+        let before = store.tabs.map(\.id), selected = store.selectedID
+        store.sunset()
+        XCTAssertNotNil(store.sunsetStart)
+        store.endSunset()
+        XCTAssertTrue(store.joking)
+        XCTAssertEqual(store.tabs.map(\.id), before)
+        XCTAssertEqual(store.selectedID, selected)
+    }
+}
