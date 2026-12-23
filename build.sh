@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs on APEX. ./build.sh test | app
+# ./build.sh test | app
 export PATH=/opt/homebrew/bin:$PATH
 cd ${0:a:h} && xcodegen generate >/dev/null || exit 1
 common=(-project T3Browser.xcodeproj -scheme T3Browser -derivedDataPath build -destination "platform=macOS")
