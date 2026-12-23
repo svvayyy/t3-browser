@@ -20,6 +20,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     var openInNewTab: ((URLRequest?, WKWebViewConfiguration?) -> WKWebView?)?
     var didFinishPage: ((BrowserTab) -> Void)?
     var requestClose: ((BrowserTab) -> Void)?
+    var didDownload: ((Notice) -> Void)?
+    private var downloads: [ObjectIdentifier: URL] = [:]
 
     private var watchers: [NSKeyValueObservation] = []
     private var popupConfiguration: WKWebViewConfiguration?
@@ -57,7 +59,19 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     func load(_ target: URL) {
         failure = nil
         url = target
+        title = target.host ?? target.absoluteString
         if isLoaded { webView.load(URLRequest(url: target)) } else { pendingURL = target; _ = webView }
+    }
+
+    func shutDown() {
+        watchers = []
+        guard isLoaded else { return }
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.removeFromSuperview()
+        // Stops sound and video right away instead of whenever the view is freed.
+        webView.loadHTMLString("", baseURL: nil)
     }
 
     func reload() {
@@ -82,7 +96,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
 extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { failure = nil }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { didFinishPage?(self) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        didFinishPage?(self)
+        Task { await loadFavicon() }
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { show(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { show(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failure = "This page stopped working." }
@@ -98,10 +115,11 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let target = action.request.url, let scheme = target.scheme?.lowercased() else { return decisionHandler(.cancel) }
-        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command) {
+        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command) || action.buttonNumber == 4 {
             _ = openInNewTab?(action.request, nil)
             return decisionHandler(.cancel)
         }
+        if action.shouldPerformDownload { return decisionHandler(.download) }
         if ["http", "https", "about", "blob", "data", "file"].contains(scheme) { return decisionHandler(.allow) }
         // mailto:, zoommtg: and friends go to their own app, only when the person clicked.
         if action.navigationType == .linkActivated { NSWorkspace.shared.open(target) }
@@ -113,6 +131,43 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         openInNewTab?(nil, configuration)
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let isAttachment = disposition.lowercased().hasPrefix("attachment")
+        decisionHandler(response.canShowMIMEType && !isAttachment ? .allow : .download)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor () -> Void) {
+        _ = ask(message, frame, buttons: ["OK"])
+        completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor (Bool) -> Void) {
+        completionHandler(ask(message, frame, buttons: ["OK", "Cancel"]))
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = defaultText ?? ""
+        completionHandler(ask(prompt, frame, buttons: ["OK", "Cancel"], field: field) ? field.stringValue : nil)
+    }
+
+    private func ask(_ message: String, _ frame: WKFrameInfo, buttons: [String], field: NSTextField? = nil) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = frame.securityOrigin.host.isEmpty ? "This page says" : "\(frame.securityOrigin.host) says"
+        alert.informativeText = message
+        buttons.forEach { alert.addButton(withTitle: $0) }
+        alert.accessoryView = field
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     func webViewDidClose(_ webView: WKWebView) { requestClose?(self) }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -121,5 +176,82 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         completionHandler(panel.runModal() == .OK ? panel.urls : nil)
+    }
+}
+
+extension BrowserTab: WKDownloadDelegate {
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping @MainActor (URL?) -> Void) {
+        guard let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return completionHandler(nil) }
+        // Only the last part of the name counts, so a site cannot pick another folder.
+        let name = (suggestedFilename as NSString).lastPathComponent
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var target = folder.appendingPathComponent(name)
+        var copy = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(copy)" : "\(base) \(copy).\(ext)")
+            copy += 1
+        }
+        downloads[ObjectIdentifier(download)] = target
+        didDownload?(Notice(text: "Downloading \(name)"))
+        completionHandler(target)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        didDownload?(Notice(text: file.lastPathComponent, action: "Show", file: file))
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloads[ObjectIdentifier(download)] = nil
+        didDownload?(Notice(text: "Download failed"))
+    }
+}
+
+extension BrowserTab {
+    /// Sites such as GitHub swap their icon between light and dark.
+    func refreshFavicon() {
+        guard isLoaded, !isLoading else { return }
+        Task { try? await Task.sleep(for: .seconds(1)); await loadFavicon() }
+    }
+
+    /// Asks the site itself for its icon. Nothing goes to a third-party icon service.
+    private func loadFavicon() async {
+        guard let page = webView.url, ["http", "https"].contains(page.scheme ?? "") else { favicon = nil; return }
+        let script = """
+        [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]')].filter(l => !l.media || matchMedia(l.media).matches).map(l => l.href).filter(Boolean)
+        """
+        var candidates = ((try? await webView.evaluateJavaScript(script)) as? [String] ?? []).compactMap(URL.init(string:))
+        if let root = URL(string: "/favicon.ico", relativeTo: page)?.absoluteURL { candidates.append(root) }
+        for candidate in candidates.prefix(5) where ["http", "https", "data"].contains(candidate.scheme ?? "") {
+            guard let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: candidate, timeoutInterval: 5)),
+                  data.count < 1_000_000, let image = NSImage(data: data), image.isValid else { continue }
+            guard webView.url?.host == page.host else { return }
+            image.isTemplate = image.isOneShade
+            favicon = image
+            return
+        }
+        if webView.url?.host == page.host { favicon = nil }
+    }
+}
+
+extension NSImage {
+    /// True for all-white or all-black icons with a clear background. Those vanish in one appearance, so they take the text color instead.
+    var isOneShade: Bool {
+        let side = 16
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return false }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        var light = 0, dark = 0, clear = 0
+        for x in 0..<side { for y in 0..<side {
+            guard let color = rep.colorAt(x: x, y: y) else { return false }
+            if color.alphaComponent < 0.5 { clear += 1; continue }
+            let parts = [color.redComponent, color.greenComponent, color.blueComponent]
+            if parts.allSatisfy({ $0 > 0.85 }) { light += 1 } else if parts.allSatisfy({ $0 < 0.2 }) { dark += 1 } else { return false }
+        } }
+        return clear > 20 && (light == 0) != (dark == 0)
     }
 }
