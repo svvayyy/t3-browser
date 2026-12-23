@@ -32,15 +32,22 @@ struct RootView: View {
         GeometryReader { window in
             let limit = max(208, window.size.width - 640)
             let width = min(max(store.sidebarWidth, 208), limit)
+            let docked = store.sidebarOpen && !store.isNarrow
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
-                    if store.sidebarOpen {
+                    if docked {
                         Sidebar().frame(width: width)
                     }
                     if let tab = store.selected { TabContent(tab: tab) }
                 }
-                if store.sidebarOpen { SidebarEdge(width: width, limit: limit).offset(x: width - 8) }
-                IconButton(icon: store.sidebarOpen ? "panel-left-close" : "panel-left", label: "Toggle sidebar (⌘B)", box: 28, glyph: 16) { store.sidebarOpen.toggle() }
+                if store.sidebarSheet {
+                    ClickCatcher { store.sidebarSheet = false }
+                    Sidebar().frame(width: min(max(store.sidebarWidth, 208), window.size.width - 60))
+                        .shadow(color: .black.opacity(0.35), radius: 24, x: 8)
+                        .transition(.move(edge: .leading))
+                }
+                if docked { SidebarEdge(width: width, limit: limit).offset(x: width - 8) }
+                IconButton(icon: docked || store.sidebarSheet ? "panel-left-close" : "panel-left", label: "Toggle sidebar (⌘B)", box: 28, glyph: 16) { store.toggleSidebar() }
                     .offset(x: isFullScreen ? 10 : 90, y: 12)
                 if store.menuOpen, let tab = store.selected {
                     ClickCatcher { store.menuOpen = false }
@@ -50,10 +57,14 @@ struct RootView: View {
                     Palette(top: max(min(window.size.height * 0.25, window.size.height * 0.9 - 420), window.size.height * 0.1, 60))
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
-                if let start = store.sunsetStart { SunsetView(start: start, sidebarWidth: store.sidebarOpen ? width : nil) }
+                if store.settingsOpen { SettingsView().transition(.opacity) }
+                if let start = store.sunsetStart { SunsetView(start: start, sidebarWidth: docked ? width : nil) }
                 if store.joking { JustKidding() }
             }
             .animation(.easeInOut(duration: 0.2), value: store.paletteOpen)
+            .animation(.easeInOut(duration: 0.15), value: store.settingsOpen)
+            .animation(.easeOut(duration: 0.18), value: store.sidebarSheet)
+            .onChange(of: window.size.width < 768, initial: true) { _, narrow in store.isNarrow = narrow }
         }
         .ignoresSafeArea()
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in isFullScreen = true }
@@ -101,15 +112,15 @@ struct MoreMenu: View {
                 Text("Zoom").font(.system(size: 14)).foregroundStyle(Theme.text)
                 Spacer()
                 IconButton(icon: "minus", label: "Zoom out") { store.zoom(-1) }
-                Text("\(Int(((tab.isLoaded ? tab.webView.pageZoom : 1) * 100).rounded()))%").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 48)
+                Text("\(Int((tab.zoom * 100).rounded()))%").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 48)
                 IconButton(icon: "plus", label: "Zoom in") { store.zoom(1) }
                 IconButton(icon: "rotate-ccw", label: "Reset zoom") { store.zoom(0) }
             }
             .padding(.leading, 8).frame(height: 28).disabled(!tab.isLoaded)
             line
-            ForEach(["system", "light", "dark"], id: \.self) { look in
-                MenuRow(title: "\(look.capitalized) appearance", chosen: store.appearance == look) { store.appearance = look }
-            }
+            MenuRow(title: "New private tab", keys: "⇧⌘N") { store.newTab(isPrivate: true) }
+            MenuRow(title: "Print…", keys: "⌘P", enabled: tab.isLoaded) { NSApp.sendAction(#selector(AppDelegate.printPage), to: nil, from: nil) }
+            MenuRow(title: "Settings", keys: "⌘,") { store.settingsOpen = true }
         }
         .padding(4).frame(width: 240).glass(radius: 8)
         .onExitCommand { store.menuOpen = false }

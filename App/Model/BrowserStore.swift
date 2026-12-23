@@ -3,7 +3,22 @@ import Combine
 import WebKit
 
 struct SavedTab: Codable, Equatable { var title: String; var url: URL?; var isPinned = false }
-struct Visit: Codable, Equatable, Identifiable { var title: String; var url: URL; var date: Date; var id: URL { url } }
+struct Visit: Codable, Equatable, Identifiable {
+    var title: String
+    var url: URL
+    var date: Date
+    var count = 1
+    var id: URL { url }
+
+    init(title: String, url: URL, date: Date, count: Int = 1) { self.title = title; self.url = url; self.date = date; self.count = count }
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        title = try box.decode(String.self, forKey: .title)
+        url = try box.decode(URL.self, forKey: .url)
+        date = try box.decode(Date.self, forKey: .date)
+        count = (try? box.decode(Int.self, forKey: .count)) ?? 1
+    }
+}
 
 private struct SavedState: Codable {
     var tabs: [SavedTab] = []
@@ -12,7 +27,9 @@ private struct SavedState: Codable {
     var history: [Visit] = []
     var sidebarOpen = true
     var sidebarWidth = 256.0
-    var appearance = "system"
+    var appearance: String?
+    var preferences: Preferences?
+    var zooms: [String: Double]?
 }
 
 struct Notice: Equatable { let id = UUID(); var text: String; var action: String?; var file: URL? }
@@ -27,7 +44,12 @@ final class BrowserStore: ObservableObject {
     @Published private(set) var history: [Visit] = []
     @Published var sidebarOpen = true
     @Published var sidebarWidth = 256.0
-    @Published var appearance = "system" { didSet { applyAppearance() } }
+    @Published var preferences = Preferences() { didSet { applyPreferences() } }
+    @Published var settingsOpen = false
+    /// In a narrow window the sidebar slides over the page instead of squeezing it.
+    @Published var isNarrow = false { didSet { if isNarrow != oldValue { sidebarSheet = false } } }
+    @Published var sidebarSheet = false
+    private var zooms: [String: Double] = [:]
     @Published var paletteOpen = false
     @Published var findOpen = false
     @Published var menuOpen = false
@@ -53,8 +75,8 @@ final class BrowserStore: ObservableObject {
     // MARK: Tabs
 
     @discardableResult
-    func newTab(_ url: URL? = nil, select: Bool = true, popup: WKWebViewConfiguration? = nil) -> BrowserTab {
-        let tab = BrowserTab(url: url, popupConfiguration: popup)
+    func newTab(_ url: URL? = nil, select: Bool = true, popup: WKWebViewConfiguration? = nil, isPrivate: Bool = false) -> BrowserTab {
+        let tab = BrowserTab(title: isPrivate ? "Private tab" : "New tab", url: url, isPrivate: isPrivate, popupConfiguration: popup)
         connect(tab)
         tabs.append(tab)
         if select { self.select(tab) }
@@ -68,18 +90,20 @@ final class BrowserStore: ObservableObject {
         if findOpen { findOpen = false }
         menuOpen = false
         selectedID = tab.id
+        sidebarSheet = false
         if tab.url != nil { focusPage() }
     }
 
     func close(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        if let url = tab.url {
+        if let url = tab.url, !tab.isPrivate {
             closed.insert(SavedTab(title: tab.title, url: url, isPinned: tab.isPinned), at: 0)
             closed = Array(closed.prefix(20))
             notice = Notice(text: "Closed tab", action: "Undo")
         }
         tab.shutDown()
         tabs.remove(at: index)
+        if tab.isPrivate, !tabs.contains(where: \.isPrivate) { BrowserTab.forgetPrivateData() }
         if tabs.isEmpty { newTab() } else if selectedID == tab.id { select(tabs[min(index, tabs.count - 1)]) }
     }
 
@@ -111,7 +135,7 @@ final class BrowserStore: ObservableObject {
     }
 
     func go(_ text: String) {
-        guard let url = AddressParser.url(for: text) else { return }
+        guard let url = AddressParser.url(for: text, engine: preferences.searchEngine) else { return }
         open(url)
     }
 
@@ -131,14 +155,34 @@ final class BrowserStore: ObservableObject {
     }
 
     func zoom(_ direction: Int) {
-        guard let view = selected?.webView else { return }
-        let now = view.pageZoom
+        guard let tab = selected, tab.isLoaded else { return }
         switch direction {
-        case 0: view.pageZoom = 1
-        case 1...: view.pageZoom = Self.zoomSteps.first { $0 > now + 0.001 } ?? now
-        default: view.pageZoom = Self.zoomSteps.last { $0 < now - 0.001 } ?? now
+        case 0: tab.zoom = 1
+        case 1...: tab.zoom = Self.zoomSteps.first { $0 > tab.zoom + 0.001 } ?? tab.zoom
+        default: tab.zoom = Self.zoomSteps.last { $0 < tab.zoom - 0.001 } ?? tab.zoom
         }
+        if let host = tab.url?.host, !tab.isPrivate { zooms[host] = tab.zoom == 1 ? nil : tab.zoom }
+        tab.fitSoon()
         objectWillChange.send()
+    }
+
+    func toggleSidebar() { if isNarrow { sidebarSheet.toggle() } else { sidebarOpen.toggle() } }
+
+    func suggestions(for text: String) -> [Suggestion] {
+        let query = text.trimmingCharacters(in: .whitespaces)
+        guard let url = AddressParser.url(for: query, engine: preferences.searchEngine) else { return [] }
+        let isSearch = url == preferences.searchEngine.url(for: query)
+        var list = [Suggestion(kind: isSearch ? .search : .go, title: query, detail: isSearch ? "Search \(preferences.searchEngine.rawValue)" : "Open", url: url)]
+        let open = tabs.filter { $0.id != selectedID && !$0.isPrivate }
+        for visit in Suggestions.matches(query, in: history) where visit.url != url {
+            let tab = open.first { $0.url == visit.url }
+            list.append(Suggestion(kind: tab == nil ? .history : .tab, title: visit.title, detail: tab == nil ? Suggestions.plain(visit.url) : "Switch to tab", url: visit.url, tab: tab?.id))
+        }
+        return list
+    }
+
+    func choose(_ suggestion: Suggestion) {
+        if let tab = tabs.first(where: { $0.id == suggestion.tab }) { select(tab); focusPage() } else { open(suggestion.url) }
     }
 
     func sunset() {
@@ -157,9 +201,14 @@ final class BrowserStore: ObservableObject {
     func clearHistory() { history = []; closed = [] }
 
     private func connect(_ tab: BrowserTab) {
-        tab.openInNewTab = { [weak self] request, configuration in
+        tab.fitsWidth = preferences.fitNarrowPages
+        tab.didCommitPage = { [weak self] tab in
+            let wanted = tab.url?.host.flatMap { self?.zooms[$0] } ?? 1
+            if !tab.isPrivate, tab.zoom != wanted { tab.zoom = wanted }
+        }
+        tab.openInNewTab = { [weak self, weak opener = tab] request, configuration in
             guard let self else { return nil }
-            let tab = self.newTab(request?.url, select: configuration != nil, popup: configuration)
+            let tab = self.newTab(request?.url, select: configuration != nil, popup: configuration, isPrivate: opener?.isPrivate ?? false)
             return configuration == nil ? nil : tab.webView
         }
         tab.didFinishPage = { [weak self] in self?.record($0) }
@@ -168,16 +217,19 @@ final class BrowserStore: ObservableObject {
     }
 
     private func record(_ tab: BrowserTab) {
-        guard let url = tab.url, ["http", "https"].contains(url.scheme ?? "") else { return }
+        guard !tab.isPrivate, let url = tab.url, ["http", "https"].contains(url.scheme ?? "") else { return }
+        let earlier = history.first { $0.url == url }?.count ?? 0
         history.removeAll { $0.url == url }
-        history.insert(Visit(title: tab.title, url: url, date: Date()), at: 0)
+        history.insert(Visit(title: tab.title, url: url, date: Date(), count: earlier + 1), at: 0)
         if history.count > 1000 { history.removeLast(history.count - 1000) }
     }
 
     // MARK: Saving
 
-    func applyAppearance() {
-        NSApp?.appearance = switch appearance {
+    func applyPreferences() {
+        PageView.smoothScrolling = preferences.smoothScrolling
+        tabs.forEach { $0.fitsWidth = preferences.fitNarrowPages }
+        NSApp?.appearance = switch preferences.appearance {
         case "light": NSAppearance(named: .aqua)
         case "dark": NSAppearance(named: .darkAqua)
         default: nil
@@ -185,10 +237,10 @@ final class BrowserStore: ObservableObject {
     }
 
     func save() {
-        let kept = tabs.filter { $0.url != nil }
+        let kept = tabs.filter { $0.url != nil && !$0.isPrivate }
         let state = SavedState(tabs: kept.map { SavedTab(title: $0.title, url: $0.url, isPinned: $0.isPinned) },
                                selected: kept.firstIndex { $0.id == selectedID } ?? 0, closed: closed, history: history,
-                               sidebarOpen: sidebarOpen, sidebarWidth: sidebarWidth, appearance: appearance)
+                               sidebarOpen: sidebarOpen, sidebarWidth: sidebarWidth, preferences: preferences, zooms: zooms)
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(state).write(to: file, options: .atomic)
@@ -207,7 +259,10 @@ final class BrowserStore: ObservableObject {
         history = state.history
         sidebarOpen = state.sidebarOpen
         sidebarWidth = state.sidebarWidth
-        appearance = state.appearance
+        var saved = state.preferences ?? Preferences()
+        if state.preferences == nil, let old = state.appearance { saved.appearance = old }
+        zooms = state.zooms ?? [:]
+        preferences = saved
         tabs = state.tabs.map { BrowserTab(title: $0.title, url: $0.url, isPinned: $0.isPinned) }
         tabs.forEach(connect)
         if tabs.isEmpty { newTab() } else { selectedID = tabs[min(max(state.selected, 0), tabs.count - 1)].id }

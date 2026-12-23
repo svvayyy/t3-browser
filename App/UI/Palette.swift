@@ -121,8 +121,8 @@ struct Palette: View {
         // Typing the start of a command means the command, not a web search for it.
         let wantsAction = text.count >= 3 && actions.contains { $0.title.lowercased().hasPrefix(text.lowercased()) }
         if wantsAction { result.append(("Actions", actions)) }
-        if !text.isEmpty, let url = AddressParser.url(for: text) {
-            let isSearch = url == AddressParser.search(text)
+        if !text.isEmpty, let url = AddressParser.url(for: text, engine: store.preferences.searchEngine) {
+            let isSearch = url == store.preferences.searchEngine.url(for: text)
             result.append(("Go", [PaletteItem(id: "go", icon: isSearch ? "search" : "globe", title: isSearch ? "Search the web for “\(text)”" : "Open \(text)") { store.open(url) }]))
         } else { result.append(("Actions", actions)) }
         result += [("Open tabs", tabs), ("History", history)]
@@ -141,15 +141,19 @@ struct Palette: View {
     private var commands: [PaletteItem] {
         var list = [
             PaletteItem(id: "new", icon: "plus", title: "New tab", keys: "⌘T") { store.newTab() },
-            PaletteItem(id: "sidebar", icon: "panel-left", title: "Toggle sidebar", keys: "⌘B") { store.sidebarOpen.toggle() },
+            PaletteItem(id: "sidebar", icon: "panel-left", title: "Toggle sidebar", keys: "⌘B") { store.toggleSidebar() },
         ]
         if let tab = store.selected {
             list.append(PaletteItem(id: "pin", icon: tab.isPinned ? "pin-off" : "pin", title: tab.isPinned ? "Unpin tab" : "Pin tab", keys: "⇧⌘P") { store.togglePin(tab) })
         }
         list.append(PaletteItem(id: "sunset", icon: "sunset", title: "Sunset this browser", keywords: "shut down kill quit arc farewell") { store.sunset() })
         if !store.closed.isEmpty { list.append(PaletteItem(id: "reopen", icon: "undo-2", title: "Reopen closed tab", keys: "⇧⌘T") { store.reopen() }) }
-        for (value, name) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] where value != store.appearance && !query.isEmpty {
-            list.append(PaletteItem(id: "look-\(value)", icon: "palette", title: "Appearance: \(name)", keywords: "theme mode") { store.appearance = value })
+        for (value, name) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] where value != store.preferences.appearance && !query.isEmpty {
+            list.append(PaletteItem(id: "look-\(value)", icon: "palette", title: "Appearance: \(name)", keywords: "theme mode") { store.preferences.appearance = value })
+        }
+        if !query.isEmpty {
+            list.append(PaletteItem(id: "private", icon: "hat-glasses", title: "New private tab", keys: "⇧⌘N", keywords: "incognito") { store.newTab(isPrivate: true) })
+            list.append(PaletteItem(id: "settings", icon: "settings", title: "Settings", keys: "⌘,", keywords: "preferences search engine default browser") { store.settingsOpen = true })
         }
         if !query.isEmpty { list.append(PaletteItem(id: "clear", icon: "trash-2", title: "Clear history", keywords: "delete") { store.clearHistory() }) }
         return list

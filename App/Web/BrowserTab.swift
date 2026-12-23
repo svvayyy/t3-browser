@@ -17,7 +17,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published var failure: String?
 
     /// Asks the owner to open a page in a new tab. Returns the web view WebKit must use for popups.
+    let isPrivate: Bool
+    var fitsWidth = true { didSet { if fitsWidth != oldValue { fitSoon() } } }
+    /// What the person chose. The page may be drawn smaller to fit.
+    var zoom = 1.0 { didSet { applyZoom() } }
+    private(set) var fit = 1.0
+    private var neededWidth: CGFloat = 0
+    private var fitting: Task<Void, Never>?
+
     var openInNewTab: ((URLRequest?, WKWebViewConfiguration?) -> WKWebView?)?
+    var didCommitPage: ((BrowserTab) -> Void)?
     var didFinishPage: ((BrowserTab) -> Void)?
     var requestClose: ((BrowserTab) -> Void)?
     var didDownload: ((Notice) -> Void)?
@@ -28,22 +37,27 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     private var pendingURL: URL?
     private(set) var isLoaded = false
 
-    init(id: UUID = UUID(), title: String = "New tab", url: URL? = nil, isPinned: Bool = false,
+    init(id: UUID = UUID(), title: String = "New tab", url: URL? = nil, isPinned: Bool = false, isPrivate: Bool = false,
          popupConfiguration: WKWebViewConfiguration? = nil) {
         self.id = id
         self.title = title
         self.url = url
         self.isPinned = isPinned
+        self.isPrivate = isPrivate
         self.popupConfiguration = popupConfiguration
         self.pendingURL = url
         super.init()
     }
 
-    lazy var webView: WKWebView = {
-        let configuration = popupConfiguration ?? WKWebViewConfiguration()
+    lazy var webView: PageView = {
+        let configuration = popupConfiguration ?? {
+            let fresh = WKWebViewConfiguration()
+            if isPrivate { fresh.websiteDataStore = Self.privateData }
+            return fresh
+        }()
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = PageView(frame: .zero, configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
         view.isInspectable = true
@@ -56,6 +70,45 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         return view
     }()
 
+    /// Shared by private tabs, kept in memory only.
+    private static var privateData = WKWebsiteDataStore.nonPersistent()
+    static func forgetPrivateData() { privateData = .nonPersistent() }
+
+    // MARK: Fitting wide pages
+
+    /// Some sites have a minimum width and would run off the right edge of a narrow window. Those get drawn a little smaller instead.
+    func fitSoon() {
+        guard isLoaded else { return }
+        applyZoom()
+        fitting?.cancel()
+        fitting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            await self?.measure()
+        }
+    }
+
+    private func measure() async {
+        guard fitsWidth, webView.bounds.width > 0 else { return }
+        // Pages that hide their overflow on purpose are left alone.
+        let script = """
+        (() => { const d = document.documentElement, b = document.body; if (!b) return 0;
+          const hides = e => ['hidden', 'clip'].includes(getComputedStyle(e).overflowX);
+          return hides(d) || hides(b) || d.scrollWidth <= innerWidth + 2 ? 0 : d.scrollWidth })()
+        """
+        guard let width = (try? await webView.evaluateJavaScript(script)) as? Double, width > 0 else { return }
+        neededWidth = max(neededWidth, width)
+        applyZoom()
+    }
+
+    private func applyZoom() {
+        guard isLoaded else { return }
+        let room = webView.bounds.width / zoom
+        // Below 55% text gets too small to read, so very wide pages still scroll sideways.
+        fit = fitsWidth && neededWidth > 0 && room > 0 ? min(1, max(0.55, room / neededWidth)) : 1
+        if abs(webView.pageZoom - zoom * fit) > 0.001 { webView.pageZoom = zoom * fit }
+    }
+
     func load(_ target: URL) {
         failure = nil
         url = target
@@ -65,6 +118,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     func shutDown() {
         watchers = []
+        fitting?.cancel()
         guard isLoaded else { return }
         webView.stopLoading()
         webView.navigationDelegate = nil
@@ -96,8 +150,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
 extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { failure = nil }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        neededWidth = 0
+        didCommitPage?(self)
+        applyZoom()
+        fitSoon()
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         didFinishPage?(self)
+        fitSoon()
         Task { await loadFavicon() }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { show(error) }

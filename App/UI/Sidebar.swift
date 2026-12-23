@@ -64,8 +64,9 @@ struct Sidebar: View {
         HStack(spacing: 4) {
             IconButton(icon: "history", label: "History (⌘Y)", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) { store.paletteOpen = true }
             IconButton(icon: "palette", label: "Switch between light and dark", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) {
-                store.appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "light" : "dark"
+                store.preferences.appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "light" : "dark"
             }
+            IconButton(icon: "settings", label: "Settings (⌘,)", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) { store.sidebarSheet = false; store.settingsOpen = true }
             Spacer(minLength: 4)
             if let notice = store.notice {
                 HStack(spacing: 4) {
@@ -150,7 +151,7 @@ struct TabRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Group { if tab.isLoading { Spinner().foregroundStyle(Theme.muted) } else { Favicon(image: tab.favicon) } }.frame(width: 16, height: 16)
+            Group { if tab.isLoading { Spinner().foregroundStyle(Theme.muted) } else if tab.isPrivate, tab.favicon == nil { Icon("hat-glasses").foregroundStyle(Theme.muted) } else { Favicon(image: tab.favicon) } }.frame(width: 16, height: 16)
             Text(tab.title)
                 .font(.system(size: 14, weight: isOpen ? .medium : .regular))
                 .foregroundStyle(Theme.sidebarText.opacity(isOpen || hovering ? 1 : 0.75))
@@ -162,6 +163,8 @@ struct TabRow: View {
                         .contentShape(Rectangle().inset(by: -5))
                 }
                 .buttonStyle(.plain).onHover { closeHover = $0 }.help("Close tab (⌘W)").accessibilityLabel("Close tab")
+            } else if tab.isPrivate {
+                Icon("hat-glasses", 12).foregroundStyle(Theme.muted.opacity(0.65)).opacity(tab.favicon == nil ? 0 : 1)
             } else if tab.isPinned {
                 Icon("pin", 12).foregroundStyle(Theme.muted.opacity(0.65))
             }
@@ -174,7 +177,7 @@ struct TabRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button(tab.isPinned ? "Unpin Tab" : "Pin Tab") { store.togglePin(tab) }
-            Button("Duplicate Tab") { store.newTab(tab.url) }
+            Button("Duplicate Tab") { store.newTab(tab.url, isPrivate: tab.isPrivate) }
             if let url = tab.url {
                 Button("Copy Link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url.absoluteString, forType: .string) }
             }

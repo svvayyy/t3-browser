@@ -2,26 +2,18 @@ import Foundation
 
 /// Turns what was typed in the address field into a URL: a web address when it looks like one, otherwise a search.
 enum AddressParser {
-    static func url(for raw: String) -> URL? {
+    static func url(for raw: String, engine: SearchEngine = .google) -> URL? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         let lower = text.lowercased()
         if ["http://", "https://", "file://"].contains(where: lower.hasPrefix) || lower == "about:blank" {
-            return URL(string: text) ?? search(text)
+            return URL(string: text) ?? engine.url(for: text)
         }
         if !text.contains(where: \.isWhitespace), let host = host(in: text), isAddress(host) {
             let scheme = isLocal(host) ? "http" : "https"
-            return URL(string: "\(scheme)://\(text)") ?? search(text)
+            return URL(string: "\(scheme)://\(text)") ?? engine.url(for: text)
         }
-        return search(text)
-    }
-
-    static func search(_ text: String) -> URL? {
-        var parts = URLComponents(string: "https://www.google.com/search")
-        // URLQueryItem leaves "+" alone, which a search engine reads as a space.
-        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        parts?.percentEncodedQuery = "q=" + (text.addingPercentEncoding(withAllowedCharacters: safe) ?? "")
-        return parts?.url
+        return engine.url(for: text)
     }
 
     private static func host(in text: String) -> String? {

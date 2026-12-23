@@ -14,6 +14,11 @@ final class AddressParserTests: XCTestCase {
         check("192.168.1.5:8080", "http://192.168.1.5:8080")
     }
 
+    func testEveryEngineEscapesTheQuery() {
+        for engine in SearchEngine.allCases { XCTAssertTrue(engine.url(for: "c++ & go")!.absoluteString.hasSuffix("?q=c%2B%2B%20%26%20go"), engine.rawValue) }
+        XCTAssertEqual(AddressParser.url(for: "react hooks", engine: .duckDuckGo)?.host, "duckduckgo.com")
+    }
+
     func testSearches() {
         check("arc browser", "https://www.google.com/search?q=arc%20browser")
         check("c++", "https://www.google.com/search?q=c%2B%2B")

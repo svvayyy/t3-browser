@@ -6,16 +6,20 @@ struct WebHost: NSViewRepresentable {
 
     /// Sizes the page itself. Autoresizing from the zero size a new host starts with leaves some pages blank.
     final class Host: NSView {
+        var resized: (() -> Void)?
         override func layout() {
             super.layout()
             // In element full screen WebKit moves the view out and owns its size.
-            subviews.forEach { $0.frame = bounds }
+            guard let page = subviews.first, page.frame != bounds else { return }
+            page.frame = bounds
+            resized?()
         }
     }
 
     func makeNSView(context: Context) -> Host { Host() }
     func updateNSView(_ host: Host, context: Context) {
         let web = tab.webView
+        host.resized = { [weak tab] in tab?.fitSoon() }
         guard host.subviews.first !== web, web.fullscreenState == .notInFullscreen else { return }
         host.subviews.forEach { $0.removeFromSuperview() }
         host.addSubview(web)
@@ -49,6 +53,8 @@ struct Toolbar: View {
     @EnvironmentObject private var store: BrowserStore
     @State private var focused = false
     @State private var hovering = false
+    @State private var suggestions: [Suggestion] = []
+    @State private var choice = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -60,7 +66,20 @@ struct Toolbar: View {
                 }
                 .disabled(tab.url == nil)
             }
-            AddressField(url: tab.url?.absoluteString ?? "", focusRequest: store.addressFocus, isFocused: $focused) { store.go($0) }
+            if tab.isPrivate { Icon("hat-glasses", 16).foregroundStyle(Theme.muted).padding(.leading, 4).help("Private tab: no history, and cookies are gone when the last one closes") }
+            AddressField(url: tab.url?.absoluteString ?? "", focusRequest: store.addressFocus, isFocused: $focused,
+                         complete: { Suggestions.completion($0, in: store.history) },
+                         edited: { text in suggestions = text.map(store.suggestions(for:)) ?? []; choice = 0 },
+                         move: { step in
+                             guard !suggestions.isEmpty else { return false }
+                             choice = (choice + step + suggestions.count) % suggestions.count
+                             return true
+                         },
+                         submit: { text in
+                             let picked = choice > 0 && suggestions.indices.contains(choice) ? suggestions[choice] : nil
+                             suggestions = []
+                             if let picked { store.choose(picked) } else { store.go(text) }
+                         })
                 .id(tab.id)
                 .padding(.horizontal, 8).frame(height: 28)
                 .background(focused ? Theme.canvas : hovering ? Theme.accent : .clear, in: .rect(cornerRadius: 8))
@@ -71,13 +90,47 @@ struct Toolbar: View {
                     }
                 }
                 .onHover { hovering = $0 }
+                .overlay(alignment: .top) {
+                    if focused, !suggestions.isEmpty {
+                        SuggestionList(items: suggestions, choice: $choice) { picked in suggestions = []; store.choose(picked) }.offset(y: 34)
+                    }
+                }
             IconButton(icon: "ellipsis-vertical", label: "More", hoverFill: Theme.accent) { store.menuOpen.toggle() }
         }
-        .padding(.leading, store.sidebarOpen ? 12 : 130).padding(.trailing, 12)
+        .padding(.leading, store.sidebarOpen && !store.isNarrow ? 12 : 130).padding(.trailing, 12)
         .frame(height: Theme.topBar)
         .windowDrag()
         .overlay(alignment: .bottom) { LoadingBar(isLoading: tab.isLoading).id(tab.id) }
         .zIndex(1)
+    }
+}
+
+struct SuggestionList: View {
+    let items: [Suggestion]
+    @Binding var choice: Int
+    let pick: (Suggestion) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                Button { pick(item) } label: {
+                    HStack(spacing: 8) {
+                        Icon(icon(item.kind)).foregroundStyle(Theme.muted)
+                        Text(item.title).font(.system(size: 14)).foregroundStyle(Theme.text).layoutPriority(1)
+                        Text(item.detail).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        Spacer(minLength: 0)
+                    }
+                    .lineLimit(1).padding(.horizontal, 8).frame(height: 32)
+                    .background(index == choice ? Theme.paletteRow : .clear, in: .rect(cornerRadius: 6)).contentShape(.rect)
+                }
+                .buttonStyle(.plain).onHover { if $0 { choice = index } }
+            }
+        }
+        .padding(4).glass(radius: 10)
+    }
+
+    private func icon(_ kind: Suggestion.Kind) -> String {
+        switch kind { case .go: "globe"; case .search: "search"; case .tab: "panel-left"; case .history: "history" }
     }
 }
 

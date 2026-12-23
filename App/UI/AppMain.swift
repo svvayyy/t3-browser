@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ note: Notification) {
         store = BrowserStore(folder: Self.stateFolder)
-        store.applyAppearance()
+        store.applyPreferences()
         NSApp.mainMenu = makeMenu()
         NSApp.setActivationPolicy(.regular)
 
@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.isReleasedWhenClosed = false
         window.isMovable = true
         window.tabbingMode = .disallowed
-        window.minSize = NSSize(width: 860, height: 400)
+        window.minSize = NSSize(width: 480, height: 360)
         window.backgroundColor = Theme.nsPair(0xFFFFFF, 0x000000)
         window.contentView = NSHostingView(rootView: RootView().environmentObject(store))
         window.delegate = self
@@ -72,7 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.placeTrafficLights()
         // The page holds focus while these are open, so Escape has to be caught before it gets there.
         escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let store = self?.store, event.keyCode == 53, store.menuOpen || store.paletteOpen || store.sunsetStart != nil || store.joking else { return event }
+            guard let store = self?.store, event.keyCode == 53, store.menuOpen || store.paletteOpen || store.sunsetStart != nil || store.joking || store.settingsOpen || store.sidebarSheet else { return event }
+            store.settingsOpen = false
+            store.sidebarSheet = false
             store.joking = false
             store.endSunset()
             store.menuOpen = false
@@ -140,17 +142,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         _ = menu("T3 Browser", [
             item("About T3 Browser", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+            item("Settings…", #selector(settings), ","), .separator(),
             item("Hide T3 Browser", #selector(NSApplication.hide(_:)), "h"), .separator(),
             item("Quit T3 Browser", #selector(NSApplication.terminate(_:)), "q"),
         ])
         _ = menu("File", [
-            item("New Tab", #selector(newTab), "t"), item("Reopen Closed Tab", #selector(reopenTab), "t", [.command, .shift]),
+            item("New Tab", #selector(newTab), "t"), item("New Private Tab", #selector(newPrivateTab), "n", [.command, .shift]), item("Reopen Closed Tab", #selector(reopenTab), "t", [.command, .shift]),
             item("Open Location…", #selector(focusAddress), "l"), .separator(),
-            item("Close Tab", #selector(closeTab), "w"), item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+            item("Close Tab", #selector(closeTab), "w"), item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]), .separator(),
+            item("Print…", #selector(printPage), "p"),
         ])
         _ = menu("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
-            item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"), item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"), item("Copy Page Address", #selector(copyAddress), "c", [.command, .shift]), item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"), .separator(), item("Find on Page…", #selector(find), "f"),
         ])
         _ = menu("View", [
@@ -180,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(back): store.selected?.canGoBack == true
         case #selector(forward): store.selected?.canGoForward == true
         case #selector(reopenTab): !store.closed.isEmpty
-        case #selector(find), #selector(reload), #selector(hardReload), #selector(zoom(_:)): store.selected?.isLoaded == true
+        case #selector(find), #selector(reload), #selector(hardReload), #selector(zoom(_:)), #selector(printPage): store.selected?.isLoaded == true
         case #selector(jump(_:)): store.tabs.indices.contains(item.tag)
         default: true
         }
@@ -190,10 +194,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func newTab() { showWindow(); store.paletteOpen = false; store.newTab() }
     @objc private func reopenTab() { showWindow(); store.reopen() }
     @objc private func focusAddress() { showWindow(); store.paletteOpen = false; store.addressFocus += 1 }
-    @objc private func closeTab() { if store.paletteOpen { store.paletteOpen = false } else if NSApp.keyWindow == nil || window.isKeyWindow, let tab = store.selected { store.close(tab) } else { NSApp.keyWindow?.performClose(nil) } }
+    @objc private func closeTab() { if store.paletteOpen { store.paletteOpen = false } else if store.settingsOpen { store.settingsOpen = false } else if NSApp.keyWindow == nil || window.isKeyWindow, let tab = store.selected { store.close(tab) } else { NSApp.keyWindow?.performClose(nil) } }
     @objc private func find() { store.findOpen = true; store.findFocus += 1 }
     @objc private func palette() { showWindow(); store.menuOpen = false; store.paletteOpen.toggle() }
-    @objc private func sidebar() { store.sidebarOpen.toggle() }
+    @objc private func sidebar() { store.toggleSidebar() }
+    @objc private func settings() { showWindow(); store.paletteOpen = false; store.menuOpen = false; store.settingsOpen.toggle() }
+    @objc private func newPrivateTab() { showWindow(); store.paletteOpen = false; store.newTab(isPrivate: true) }
+    @objc func printPage() {
+        guard let tab = store.selected, tab.isLoaded else { return }
+        let job = tab.webView.printOperation(with: NSPrintInfo.shared)
+        // WebKit prints blank pages when this view has no size.
+        job.view?.frame = NSRect(x: 0, y: 0, width: 612, height: 792)
+        job.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+    @objc private func copyAddress() {
+        guard let url = store.selected?.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        store.notice = Notice(text: "Address copied")
+    }
     @objc private func reload() { store.selected?.reload() }
     @objc private func hardReload() { store.selected?.webView.reloadFromOrigin() }
     @objc private func zoom(_ item: NSMenuItem) { store.zoom(item.tag) }

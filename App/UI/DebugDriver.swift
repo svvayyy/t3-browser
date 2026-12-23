@@ -17,13 +17,13 @@ final class DebugDriver {
                 switch parts[0] {
                 case "wait": try? await Task.sleep(for: .seconds(Double(value) ?? 1))
                 case "open": URL(string: value).map(store.openFromOutside)
-                case "look": store.appearance = value
+                case "look": store.preferences.appearance = value
                 case "size": let n = value.split(separator: " ").compactMap { Double($0) }; window.setContentSize(NSSize(width: n[0], height: n[1]))
                 case "click", "hover", "double": let n = value.split(separator: " ").compactMap { Double($0) }; mouse(parts[0], n[0], n[1], window)
                 case "type": value.forEach { key(String($0), 0, [], window) }
                 case "key": let p = value.split(separator: " ").map(String.init); key(named[p[0]]?.0 ?? p[0], named[p[0]]?.1 ?? 0, p.contains("cmd") ? .command : [], window)
                 case "shot": shoot(window, value)
-                case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.isLoaded == true ? store.selected!.webView.pageZoom : 0, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
+                case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.zoom ?? 0, "fit", store.selected?.fit ?? 0, "narrow", store.isNarrow, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
                 case "record": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1])
                 case "js": if let tab = store.selected, tab.isLoaded { print("JS", (try? await tab.webView.evaluateJavaScript(value)).map { "\($0)" } ?? "failed"); fflush(stdout) }
                 case "wheel": let n = value.split(separator: " ").compactMap { Double($0) }; wheel(n[0], n[1], notches: Int32(n[2]), window)
