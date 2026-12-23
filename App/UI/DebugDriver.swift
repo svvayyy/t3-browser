@@ -25,6 +25,8 @@ final class DebugDriver {
                 case "shot": shoot(window, value)
                 case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.isLoaded == true ? store.selected!.webView.pageZoom : 0, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
                 case "record": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1])
+                case "js": if let tab = store.selected, tab.isLoaded { print("JS", (try? await tab.webView.evaluateJavaScript(value)).map { "\($0)" } ?? "failed"); fflush(stdout) }
+                case "wheel": let n = value.split(separator: " ").compactMap { Double($0) }; wheel(n[0], n[1], notches: Int32(n[2]), window)
                 case "quit": NSApp.terminate(nil)
                 default: print("unknown", line)
                 }
@@ -48,6 +50,14 @@ final class DebugDriver {
             return send(.mouseMoved, 0)
         }
         for clicks in 1...(kind == "double" ? 2 : 1) { send(.leftMouseDown, clicks); send(.leftMouseUp, clicks) }
+    }
+
+    /// One event from a plain wheel mouse: whole lines, no phases.
+    private static func wheel(_ x: Double, _ y: Double, notches: Int32, _ window: NSWindow) {
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: notches, wheel2: 0, wheel3: 0) else { return }
+        let spot = window.convertPoint(toScreen: NSPoint(x: x, y: window.frame.height - y))
+        event.location = CGPoint(x: spot.x, y: NSScreen.screens[0].frame.height - spot.y)
+        if let made = NSEvent(cgEvent: event) { window.contentView?.hitTest(NSPoint(x: x, y: window.frame.height - y))?.scrollWheel(with: made) }
     }
 
     private static func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, _ window: NSWindow) {
