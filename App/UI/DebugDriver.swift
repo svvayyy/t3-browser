@@ -27,6 +27,7 @@ final class DebugDriver {
                 case "record": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1])
                 case "blank": print("STATE colors", colors(window), "| onscreen", window.occlusionState.contains(.visible), "asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0, "| in", store.selected?.title.prefix(20) ?? "-", "loading", store.selected?.isLoading ?? false, "progress", store.selected?.progress ?? 0, "web url", store.selected?.webView.url?.absoluteString ?? "none", "item", store.selected?.webView.backForwardList.currentItem?.url.host ?? "none"); fflush(stdout)
                 case "tab": if let n = Int(value), store.tabs.indices.contains(n) { store.select(store.tabs[n]) }
+                case "private": store.newTab(isPrivate: true)
                 case "flip": store.land(value == "tre" ? .treFlip : .kickflip)
                 case "js": if let tab = store.selected, tab.isLoaded { print("JS", (try? await tab.webView.evaluateJavaScript(value)).map { "\($0)" } ?? "failed"); fflush(stdout) }
                 case "wheel": let n = value.split(separator: " ").compactMap { Double($0) }; wheel(n[0], n[1], notches: Int32(n[2]), window)

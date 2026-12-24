@@ -26,7 +26,7 @@ struct ClickCatcher: NSViewRepresentable {
 
 struct RootView: View {
     @EnvironmentObject private var store: BrowserStore
-    @State private var isFullScreen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { window in
@@ -44,27 +44,27 @@ struct RootView: View {
                     ClickCatcher { store.sidebarSheet = false }
                     Sidebar().frame(width: min(max(store.sidebarWidth, 208), window.size.width - 60))
                         .shadow(color: .black.opacity(0.35), radius: 24, x: 8)
-                        .transition(.move(edge: .leading))
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading))
                 }
                 if docked { SidebarEdge(width: width, limit: limit).offset(x: width - 8) }
                 IconButton(icon: docked || store.sidebarSheet ? "panel-left-close" : "panel-left", label: "Toggle sidebar (⌘B)", box: 28, glyph: 16) { store.toggleSidebar() }
-                    .offset(x: isFullScreen ? 10 : 90, y: 12)
+                    .offset(x: store.isFullScreen ? 10 : 90, y: 12)
                 if store.menuOpen, let tab = store.selected {
                     ClickCatcher { store.menuOpen = false }
                     MoreMenu(tab: tab).padding(.top, 44).padding(.trailing, 12).frame(maxWidth: .infinity, alignment: .topTrailing)
                 }
-                if store.paletteOpen {
-                    Palette(top: max(min(window.size.height * 0.25, window.size.height * 0.9 - 420), window.size.height * 0.1, 60))
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                }
                 if let notice = store.notice {
-                    if notice.isLong || !docked {
+                    if notice.isLong || !(docked || store.sidebarSheet) {
                         NoticeText(isFloating: true).padding(.horizontal, 14).frame(height: 36).glass(radius: 10)
                             .frame(maxWidth: 460).fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, docked ? width : 0).padding(.horizontal, 16).padding(.bottom, 16)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .transition(.opacity)
                     }
+                }
+                if store.paletteOpen {
+                    Palette(top: max(min(window.size.height * 0.25, window.size.height * 0.9 - 420), window.size.height * 0.1, 60), windowHeight: window.size.height)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
                 }
                 if store.settingsOpen { SettingsView().transition(.opacity) }
                 if let start = store.sunsetStart { SunsetView(start: start, sidebarWidth: docked ? width : nil) }
@@ -82,8 +82,8 @@ struct RootView: View {
             .onChange(of: window.size.width < 768, initial: true) { _, narrow in store.isNarrow = narrow }
         }
         .ignoresSafeArea()
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in isFullScreen = true }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in isFullScreen = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in store.isFullScreen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in store.isFullScreen = false }
     }
 }
 

@@ -17,6 +17,7 @@ struct Palette: View {
     @State private var selection = 0
     @FocusState private var focused: Bool
     let top: CGFloat
+    let windowHeight: CGFloat
 
     var body: some View {
         let groups = self.groups
@@ -73,7 +74,7 @@ struct Palette: View {
                 }
                 .padding(8)
             }
-            .frame(height: min(height, 331))
+            .frame(height: min(height, 331, max(windowHeight - top - 48 - 41 - 16, 80)))
             .onChange(of: selection) { if let id = order.first(where: { $0.value == selection })?.key { proxy.scrollTo(id) } }
         }
     }
@@ -86,7 +87,7 @@ struct Palette: View {
             if let favicon = item.favicon { Favicon(image: favicon) } else { Icon(item.icon).foregroundStyle(Theme.muted) }
             VStack(alignment: .leading, spacing: 0) {
                 Text(item.title).font(.system(size: 14)).foregroundStyle(Theme.text)
-                if let detail = item.detail { Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted.opacity(0.7)) }
+                if let detail = item.detail { Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted) }
             }
             .lineLimit(1)
             Spacer(minLength: 8)

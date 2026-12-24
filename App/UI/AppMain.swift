@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !Self.isTesting { window.setFrameAutosaveName("Browser") }
         window.makeKeyAndOrderFront(nil)
         window.placeTrafficLights()
+        // AppKit gives the keyboard to the address field first. A restored page should have it.
+        store.focusPage()
         // The page holds focus while these are open, so Escape has to be caught before it gets there.
         escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let store = self?.store, event.keyCode == 53, store.menuOpen || store.paletteOpen || store.sunsetStart != nil || store.joking || store.settingsOpen || store.sidebarSheet else { return event }
@@ -189,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // No closing real tabs in the middle of the bit.
         if store.sunsetStart != nil, item.target === self || item.target == nil, item.action != #selector(NSApplication.terminate(_:)) { return false }
         return switch item.action {
-        case #selector(back): store.selected?.canGoBack == true || store.selected?.failedBeforeShowing == true
+        case #selector(back): store.selected?.canReturn == true
         case #selector(forward): store.selected?.canGoForward == true
         case #selector(reopenTab): !store.closed.isEmpty
         case #selector(find), #selector(reload), #selector(hardReload), #selector(zoom(_:)), #selector(printPage): store.selected?.isLoaded == true

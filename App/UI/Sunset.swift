@@ -75,17 +75,22 @@ struct SunsetView: View {
     }
 
     private func letter(_ time: Double) -> some View {
-        VStack(spacing: 14) {
-            ForEach(0..<SunsetScript.lines.count, id: \.self) { line in
-                // The full line holds the space, so typing never shifts the text.
-                Text(SunsetScript.lines[line]).hidden()
-                    .overlay(alignment: .leading) { Text(SunsetScript.typed(line, at: time)).fixedSize() }
+        GeometryReader { window in
+            // Beside the fading tabs when the window is too small to center without running into them.
+            let tabs = sidebarWidth ?? 0, inset = window.size.width / 2 - 280 < tabs ? tabs : 0
+            let size = min(34, 34 * (window.size.width - inset - 48) / 544)
+            VStack(spacing: 14) {
+                ForEach(0..<SunsetScript.lines.count, id: \.self) { line in
+                    // The full line holds the space, so typing never shifts the text.
+                    Text(SunsetScript.lines[line]).hidden()
+                        .overlay(alignment: .leading) { Text(SunsetScript.typed(line, at: time)).fixedSize() }
+                }
             }
+            .font(.system(size: size, weight: .semibold)).tracking(-0.6).foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 2)
+            .opacity(1 - ease((time - SunsetScript.letterEnd + 0.35) / 0.35))
+            .lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.leading, inset).offset(y: -110)
         }
-        .font(.system(size: 34, weight: .semibold)).tracking(-0.6).foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 2)
-        .opacity(1 - ease((time - SunsetScript.letterEnd + 0.35) / 0.35))
-        .frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: -110)
     }
 
     private func number(_ index: Int, _ time: Double) -> some View {
@@ -187,7 +192,7 @@ struct JustKidding: View {
             Color.black.opacity(0.35).allowsHitTesting(false)
             ClickCatcher { store.joking = false }
             VStack(spacing: 8) {
-                Text(SunsetScript.punchline).font(.system(size: 26, weight: .semibold)).tracking(-0.4).foregroundStyle(Theme.text)
+                Text(SunsetScript.punchline).font(.system(size: 26, weight: .semibold)).tracking(-0.4).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
                 Text(SunsetScript.dare).font(.system(size: 16)).foregroundStyle(Theme.muted)
                 HStack(spacing: 8) {
                     button("Phew", filled: false) { store.joking = false }
@@ -196,7 +201,7 @@ struct JustKidding: View {
                 .padding(.top, 16)
             }
             .padding(.horizontal, 40).padding(.vertical, 32)
-            .glass(radius: 16)
+            .glass(radius: 16).padding(.horizontal, 16)
         }
     }
 

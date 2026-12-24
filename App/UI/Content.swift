@@ -35,8 +35,10 @@ struct TabContent: View {
         VStack(spacing: 0) {
             Toolbar(tab: tab)
             ZStack(alignment: .topTrailing) {
-                if tab.url == nil && !tab.isLoaded { NewTabPage() } else {
+                if tab.url == nil && !tab.isLoaded { NewTabPage(isPrivate: tab.isPrivate) } else {
                     WebHost(tab: tab)
+                    // An empty web view is gray in dark mode, so cover it until the page starts to arrive.
+                    if !tab.hasPage { Theme.canvas.allowsHitTesting(false) }
                     if let failure = tab.failure { ErrorPage(tab: tab, failure: failure) }
                 }
                 if let trick = store.trick { TrickView(trick: trick.kind, page: trick.page) { store.finishTrick() } }
@@ -60,7 +62,7 @@ struct Toolbar: View {
     var body: some View {
         HStack(spacing: 4) {
             HStack(spacing: 2) {
-                IconButton(icon: "arrow-left", label: "Back (⌘[)") { tab.goBack() }.disabled(!tab.canGoBack && !tab.failedBeforeShowing)
+                IconButton(icon: "arrow-left", label: "Back (⌘[)") { tab.goBack() }.disabled(!tab.canReturn)
                 IconButton(icon: "arrow-right", label: "Forward (⌘])") { tab.webView.goForward() }.disabled(!tab.canGoForward)
                 IconButton(icon: "refresh-cw", label: tab.isLoading ? "Stop" : "Reload (⌘R)", spinning: tab.isLoading) {
                     if tab.isLoading { tab.webView.stopLoading() } else { tab.reload() }
@@ -102,9 +104,11 @@ struct Toolbar: View {
                 }
             IconButton(icon: "ellipsis-vertical", label: "More", hoverFill: Theme.accent) { store.menuOpen.toggle() }
         }
-        .padding(.leading, store.sidebarOpen && !store.isNarrow ? 12 : 130).padding(.trailing, 12)
+        .padding(.leading, store.sidebarOpen && !store.isNarrow ? 12 : store.isFullScreen ? 50 : 130).padding(.trailing, 12)
         .frame(height: Theme.topBar)
         .windowDrag()
+        // The old tab's field goes away without saying it lost focus.
+        .onChange(of: tab.id) { focused = false; suggestions = [] }
         .overlay(alignment: .bottom) { LoadingBar(isLoading: tab.isLoading).id(tab.id) }
         .zIndex(1)
     }
@@ -166,19 +170,20 @@ struct LoadingBar: View {
 }
 
 struct NewTabPage: View {
+    var isPrivate = false
     @EnvironmentObject private var store: BrowserStore
 
     var body: some View {
-        if store.history.isEmpty {
+        if isPrivate || store.history.isEmpty {
             VStack(spacing: 24) {
                 ZStack {
                     tile.scaleEffect(0.84).rotationEffect(.degrees(-10)).offset(x: -10)
                     tile.scaleEffect(0.84).rotationEffect(.degrees(10)).offset(x: 10)
-                    tile.overlay { Icon("globe", 18).foregroundStyle(Theme.muted) }
+                    tile.overlay { Icon(isPrivate ? "hat-glasses" : "globe", 18).foregroundStyle(Theme.muted) }
                 }
                 VStack(spacing: 8) {
-                    Text("Nothing here yet. Enjoy it while it lasts.").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text("Type an address above, or press ⌘K to search.").font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    Text(isPrivate ? "This tab forgets everything." : "Nothing here yet. Enjoy it while it lasts.").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(isPrivate ? "No history, and its cookies are gone when the last private tab closes. Sites can still see you." : "Type an address above, or press ⌘K to search.").font(.system(size: 14)).foregroundStyle(Theme.muted)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

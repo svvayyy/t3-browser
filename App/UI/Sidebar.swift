@@ -23,14 +23,18 @@ struct Sidebar: View {
             }
             .padding(8)
 
-            ScrollView {
-                LazyVStack(spacing: 1) {
-                    ForEach(store.tabs) { TabRow(tab: $0) }
+            ScrollViewReader { list in
+                ScrollView {
+                    LazyVStack(spacing: 1) {
+                        ForEach(store.tabs) { TabRow(tab: $0) }
+                    }
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                    .animation(.easeOut(duration: 0.15), value: store.tabs.map(\.id))
                 }
-                .padding(.horizontal, 8).padding(.bottom, 8)
-                .animation(.easeOut(duration: 0.15), value: store.tabs.map(\.id))
+                .scrollIndicators(.never)
+                // After the new row exists, or there is nothing to scroll to yet.
+                .onChange(of: store.selectedID, initial: true) { _, id in if let id { DispatchQueue.main.async { list.scrollTo(id) } } }
             }
-            .scrollIndicators(.never)
 
             if !store.closed.isEmpty { closedShelf }
             footer
@@ -68,7 +72,7 @@ struct Sidebar: View {
             }
             IconButton(icon: "settings", label: "Settings (⌘,)", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) { store.sidebarSheet = false; store.settingsOpen = true }
             Spacer(minLength: 4)
-            NoticeText()
+            ViewThatFits(in: .horizontal) { NoticeText(); NoticeText(isShort: true) }
         }
         .padding(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
     }
@@ -77,12 +81,14 @@ struct Sidebar: View {
 /// Short messages: "Closed tab, Undo". Long ones do not fit beside the buttons, so RootView floats those over the page.
 struct NoticeText: View {
     var isFloating = false
+    /// Only the action, for a sidebar too narrow for both.
+    var isShort = false
     @EnvironmentObject private var store: BrowserStore
 
     var body: some View {
         if let notice = store.notice, isFloating || !notice.isLong {
             HStack(spacing: isFloating ? 10 : 4) {
-                Text(notice.text).foregroundStyle(isFloating ? Theme.text : Theme.muted).truncationMode(.middle)
+                if !isShort || notice.action == nil { Text(notice.text).foregroundStyle(isFloating ? Theme.text : Theme.muted).truncationMode(.middle) }
                 if let action = notice.action {
                     Button(action) {
                         store.notice = nil
@@ -201,7 +207,9 @@ struct TabRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isOpen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityValue(tab.isPinned ? "Pinned" : tab.isPrivate ? "Private" : "")
         .accessibilityAction { store.select(tab) }
+        .accessibilityAction(named: "Close tab") { store.close(tab) }
         .help(tab.title)
         .onChange(of: colorScheme) { tab.refreshFavicon() }
     }

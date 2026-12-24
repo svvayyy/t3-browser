@@ -36,6 +36,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     static var isDownloading: Bool { !downloads.isEmpty }
     /// True when the page never arrived, so the web view is still on the page before it.
     @Published private(set) var failedBeforeShowing = false
+    /// False until the first page starts to show. Popups can be written to by their opener without loading anything.
+    @Published private(set) var hasPage: Bool
+    var canReturn: Bool { canGoBack || failedBeforeShowing && webView.url != nil && hasPage }
     private var dialogs = 0
     private var dialogsBlocked = false
 
@@ -53,6 +56,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         self.isPrivate = isPrivate
         self.popupConfiguration = popupConfiguration
         self.pendingURL = url
+        hasPage = popupConfiguration != nil
         super.init()
     }
 
@@ -203,6 +207,7 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         }
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        hasPage = true
         neededWidth = 0
         dialogs = 0
         dialogsBlocked = false
@@ -212,7 +217,8 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         fitSoon()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        didFinishPage?(self)
+        // Small pages finish before their title arrives. Wait for it, or history keeps the stand-in.
+        if webView.title?.isEmpty != false { recordSoon() } else { didFinishPage?(self) }
         fitSoon()
         Task { await loadFavicon() }
     }

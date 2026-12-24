@@ -54,7 +54,7 @@ struct Icon: View {
     }
 
     var body: some View {
-        Image(nsImage: Self.image(name)).resizable().renderingMode(.template).frame(width: size, height: size)
+        Image(nsImage: Self.image(name)).resizable().renderingMode(.template).frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 
@@ -119,9 +119,9 @@ struct Blur: NSViewRepresentable {
 extension View {
     /// T3 Code's floating surface: mostly solid popover color over a blur, hairline border, low shadow.
     func glass(radius: CGFloat) -> some View {
-        background { ZStack { Blur(); Theme.popover.opacity(0.84) }.clipShape(.rect(cornerRadius: radius)) }
+        // The shadow belongs to the surface alone. On the whole view, every row and label casts one through the glass.
+        background { ZStack { Blur(); Theme.popover.opacity(0.84) }.clipShape(.rect(cornerRadius: radius)).compositingGroup().shadow(color: .black.opacity(0.28), radius: 18, y: 14) }
             .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(Theme.glassBorder) }
-            .shadow(color: .black.opacity(0.28), radius: 18, y: 14)
     }
 }
 

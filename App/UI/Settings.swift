@@ -57,7 +57,7 @@ struct SettingsView: View {
             .background(Theme.canvas).clipShape(.rect(cornerRadius: 16))
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.glassBorder) }
             .shadow(color: .black.opacity(0.35), radius: 24, y: 16)
-            .padding(20)
+            .padding(.horizontal, 20).padding(.vertical, 40)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isDefault = Self.checkDefault() }
     }

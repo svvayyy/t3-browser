@@ -55,6 +55,7 @@ final class BrowserStore: ObservableObject {
     /// In a narrow window the sidebar slides over the page instead of squeezing it.
     @Published var isNarrow = false { didSet { if isNarrow != oldValue { sidebarSheet = false } } }
     @Published var sidebarSheet = false
+    @Published var isFullScreen = false
     private var zooms: [String: Double] = [:]
     @Published var trick: (kind: Trick, page: NSImage)?
     private var closedAt = Date.distantPast
@@ -160,7 +161,7 @@ final class BrowserStore: ObservableObject {
 
     /// For links from other apps: fills the blank tab when one is showing.
     func openFromOutside(_ url: URL) {
-        if let selected, selected.url == nil, !selected.isLoaded { selected.load(url) } else { newTab(url) }
+        if let selected, selected.url == nil, !selected.isLoaded, !selected.isPrivate { selected.load(url) } else { newTab(url) }
         focusPage()
     }
 
