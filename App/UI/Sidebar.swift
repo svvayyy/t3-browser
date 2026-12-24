@@ -72,7 +72,10 @@ struct Sidebar: View {
             }
             IconButton(icon: "settings", label: "Settings (⌘,)", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) { store.sidebarSheet = false; store.settingsOpen = true }
             Spacer(minLength: 4)
-            ViewThatFits(in: .horizontal) { NoticeText(); NoticeText(isShort: true) }
+            // ViewThatFits keeps showing its last child after both turn empty, so take the whole thing away.
+            if let notice = store.notice, !notice.isLong {
+                ViewThatFits(in: .horizontal) { NoticeText(); NoticeText(isShort: true) }.id(notice.id)
+            }
         }
         .padding(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
     }

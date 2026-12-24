@@ -20,8 +20,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.swayyy.t3browser
         PRODUCT_NAME: T3 Browser
         PRODUCT_MODULE_NAME: T3Browser
-        MARKETING_VERSION: "0.2"
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "0.2.1"
+        CURRENT_PROJECT_VERSION: 2
     info:
       path: App/Resources/Info.plist
       properties:
