@@ -25,7 +25,7 @@ final class DebugDriver {
                 case "shot": shoot(window, value)
                 case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure?.title ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.zoom ?? 0, "fit", store.selected?.fit ?? 0, "narrow", store.isNarrow, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
                 case "record": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1])
-                case "blank": print("STATE colors", colors(window), "in", store.selected?.title.prefix(20) ?? "-"); fflush(stdout)
+                case "blank": print("STATE colors", colors(window), "| onscreen", window.occlusionState.contains(.visible), "asleep", CGDisplayIsAsleep(CGMainDisplayID()) != 0, "| in", store.selected?.title.prefix(20) ?? "-", "loading", store.selected?.isLoading ?? false, "progress", store.selected?.progress ?? 0, "web url", store.selected?.webView.url?.absoluteString ?? "none", "item", store.selected?.webView.backForwardList.currentItem?.url.host ?? "none"); fflush(stdout)
                 case "tab": if let n = Int(value), store.tabs.indices.contains(n) { store.select(store.tabs[n]) }
                 case "flip": store.land(value == "tre" ? .treFlip : .kickflip)
                 case "js": if let tab = store.selected, tab.isLoaded { print("JS", (try? await tab.webView.evaluateJavaScript(value)).map { "\($0)" } ?? "failed"); fflush(stdout) }
@@ -36,6 +36,12 @@ final class DebugDriver {
                 try? await Task.sleep(for: .milliseconds(60))
             }
         }
+    }
+
+    static func keepDrawing(_ view: NSView) {
+        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard view.responds(to: selector), let method = view.method(for: selector) else { return }
+        unsafeBitCast(method, to: (@convention(c) (NSObject, Selector, Bool) -> Void).self)(view, selector, false)
     }
 
     private static let named: [String: (String, UInt16)] = ["return": ("\r", 36), "esc": ("\u{1b}", 53), "down": ("\u{F701}", 125), "up": ("\u{F700}", 126)]

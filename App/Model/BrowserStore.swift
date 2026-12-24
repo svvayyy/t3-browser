@@ -86,7 +86,7 @@ final class BrowserStore: ObservableObject {
 
     @discardableResult
     func newTab(_ url: URL? = nil, select: Bool = true, popup: WKWebViewConfiguration? = nil, isPrivate: Bool = false) -> BrowserTab {
-        let tab = BrowserTab(title: isPrivate ? "Private tab" : "New tab", url: url, isPrivate: isPrivate, popupConfiguration: popup)
+        let tab = BrowserTab(title: url?.host ?? (isPrivate ? "Private tab" : "New tab"), url: url, isPrivate: isPrivate, popupConfiguration: popup)
         connect(tab)
         tabs.append(tab)
         if tabs.count == 150, !bragged { bragged = true; notice = Notice(text: "150 tabs. None of them are syncing anywhere.") }

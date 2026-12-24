@@ -70,6 +70,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
         view.isInspectable = true
+        #if DEBUG
+        // Test runs often happen behind a locked screen, where WebKit would stop drawing pages.
+        if UserDefaults.standard.string(forKey: "debugCommands") != nil { DebugDriver.keepDrawing(view) }
+        #endif
         view.navigationDelegate = self
         view.uiDelegate = self
         watch(view)
