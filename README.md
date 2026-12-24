@@ -62,4 +62,4 @@ Good places to start:
 
 ## Credits
 
-The look comes from reading [T3 Code](https://github.com/pingdotgg/t3code)'s MIT-licensed source; the measurements are in [docs/design](docs/design). No T3 logo, wordmark or app icon is used here. Icons are from [Lucide](https://lucide.dev) (ISC). Their licenses are in `App/Resources`. T3 Browser itself is [MIT](LICENSE).
+The look comes from reading [T3 Code](https://github.com/pingdotgg/t3code)'s MIT-licensed source; the measurements are in [docs/design](docs/design). The T3B icon is our own and is not a T3 Tools logo. Icons are from [Lucide](https://lucide.dev) (ISC). Their licenses are in `App/Resources`. T3 Browser itself is [MIT](LICENSE).
