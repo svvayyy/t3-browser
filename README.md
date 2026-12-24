@@ -4,6 +4,8 @@
 
 > **This is an unofficial fan project.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
 
+<p align="center"><a href="https://github.com/svvayyy/t3-browser/releases/latest/download/T3-Browser.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-346bf1?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a><br><sub>Signed and notarized. macOS 15 or later, Apple Silicon and Intel.</sub></p>
+
 ![T3 Browser with the command palette open](docs/images/palette.png)
 
 ## What you get
@@ -24,7 +26,7 @@ It runs on WebKit, the engine that ships with macOS. That is why it is small and
 
 It is early. Keep your main browser around.
 
-## Build it
+## Build it yourself
 
 You need a Mac on macOS 15 or later, Xcode, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
@@ -56,7 +58,7 @@ Good places to start:
 - [ ] Web extensions, through Apple's `WKWebExtension`
 - [ ] Content blocking
 - [ ] Passkeys and password managers
-- [ ] A signed download, so nobody has to build it
+- [ ] Automatic updates
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers how the code is laid out and how to test a change. Not enough? Fork it!
 
