@@ -7,7 +7,7 @@ final class StoreTests: XCTestCase {
     override func setUp() async throws { folder = FileManager.default.temporaryDirectory.appendingPathComponent("store-\(UUID())") }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
 
-    private let a = URL(string: "about:blank#a")!, b = URL(string: "about:blank#b")!, c = URL(string: "about:blank#c")!
+    private let a = URL(string: "http://localhost:3999/a")!, b = URL(string: "http://localhost:3999/b")!, c = URL(string: "http://localhost:3999/c")!
 
     func testCloseSelectsNeighborAndReopenRestores() {
         let store = BrowserStore(folder: folder)
@@ -93,7 +93,7 @@ final class SunsetTests: XCTestCase {
 
     func testSunsetNeverTouchesTabs() {
         let store = BrowserStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent("sunset-\(UUID())"))
-        store.newTab(URL(string: "about:blank#a")!)
+        store.newTab(URL(string: "http://localhost:3999/a")!)
         let before = store.tabs.map(\.id), selected = store.selectedID
         store.sunset()
         XCTAssertNotNil(store.sunsetStart)

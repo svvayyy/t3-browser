@@ -64,7 +64,7 @@ final class PrivateTabTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("private-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = BrowserStore(folder: folder)
-        let tab = store.newTab(URL(string: "about:blank#secret")!, isPrivate: true)
+        let tab = store.newTab(URL(string: "http://localhost:3999/secret")!, isPrivate: true)
         XCTAssertFalse(tab.webView.configuration.websiteDataStore.isPersistent)
         tab.didFinishPage?(tab)
         XCTAssertTrue(store.history.isEmpty)
