@@ -74,3 +74,18 @@ final class PrivateTabTests: XCTestCase {
         XCTAssertTrue(store.closed.isEmpty)
     }
 }
+
+final class PageFailureTests: XCTestCase {
+    private func failure(_ code: Int, _ address: String, dark: Bool = true) -> PageFailure {
+        PageFailure(NSError(domain: NSURLErrorDomain, code: code), url: URL(string: address), isDark: dark)
+    }
+
+    func testReasonsMatchTheProblem() {
+        XCTAssertEqual(failure(NSURLErrorCannotConnectToHost, "http://localhost:3000").title, "Nothing is running on this port")
+        XCTAssertEqual(failure(NSURLErrorCannotConnectToHost, "https://a.com").title, "This site can't be reached")
+        XCTAssertEqual(failure(NSURLErrorServerCertificateUntrusted, "https://a.com").title, "This connection isn't secure")
+        XCTAssertEqual(failure(NSURLErrorNotConnectedToInternet, "https://github.com").title, "You're offline")
+        XCTAssertNotEqual(failure(NSURLErrorTimedOut, "https://github.com").hint, failure(NSURLErrorTimedOut, "https://github.com", dark: false).hint)
+        XCTAssertTrue(failure(NSURLErrorTimedOut, "https://a.com").reason.contains("-1001"))
+    }
+}

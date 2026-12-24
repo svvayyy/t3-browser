@@ -9,6 +9,9 @@ import WebKit
 final class PageView: WKWebView {
     static var smoothScrolling = true
 
+    /// A page can be asked to take focus before it is on screen.
+    var focusWhenShown = false
+
     private var glide = WheelGlide()
     private var ticker: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
@@ -33,6 +36,7 @@ final class PageView: WKWebView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil { stopGlide() }
+        if focusWhenShown, let window { focusWhenShown = false; window.makeFirstResponder(self) }
     }
 
     @objc private func tick() {

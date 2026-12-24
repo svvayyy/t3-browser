@@ -14,7 +14,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     @Published private(set) var progress = 0.0
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
-    @Published var failure: String?
+    @Published var failure: PageFailure?
 
     /// Asks the owner to open a page in a new tab. Returns the web view WebKit must use for popups.
     let isPrivate: Bool
@@ -88,7 +88,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
     }
 
-    private func measure() async {
+    private func measure(tries: Int = 0) async {
         guard fitsWidth, webView.bounds.width > 0 else { return }
         // Pages that hide their overflow on purpose are left alone.
         let script = """
@@ -99,6 +99,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         guard let width = (try? await webView.evaluateJavaScript(script)) as? Double, width > 0 else { return }
         neededWidth = max(neededWidth, width)
         applyZoom()
+        // Shrinking can move a page to its next layout, which may need a little more room. Two more tries settle it.
+        if tries < 4, fit > 0.55 {
+            try? await Task.sleep(for: .milliseconds(80))
+            if !Task.isCancelled { await measure(tries: tries + 1) }
+        }
     }
 
     private func applyZoom() {
@@ -163,14 +168,14 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { show(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { show(error) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failure = "This page stopped working." }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failure = .crash }
 
     private func show(_ error: Error) {
         let error = error as NSError
         // Cancelled loads and loads that turned into downloads are not failures.
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
         if let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL { url = failed }
-        failure = error.localizedDescription
+        failure = PageFailure(error, url: url, isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -265,7 +270,7 @@ extension BrowserTab: WKDownloadDelegate {
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         downloads[ObjectIdentifier(download)] = nil
-        didDownload?(Notice(text: "Download failed"))
+        didDownload?(Notice(text: "Download failed. Nobody's proud of this one."))
     }
 }
 

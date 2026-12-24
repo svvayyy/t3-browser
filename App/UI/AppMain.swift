@@ -141,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return item
         }
         _ = menu("T3 Browser", [
-            item("About T3 Browser", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+            item("About T3 Browser", #selector(about)), .separator(),
             item("Settings…", #selector(settings), ","), .separator(),
             item("Hide T3 Browser", #selector(NSApplication.hide(_:)), "h"), .separator(),
             item("Quit T3 Browser", #selector(NSApplication.terminate(_:)), "q"),
@@ -198,6 +198,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func find() { store.findOpen = true; store.findFocus += 1 }
     @objc private func palette() { showWindow(); store.menuOpen = false; store.paletteOpen.toggle() }
     @objc private func sidebar() { store.toggleSidebar() }
+    @objc private func about() {
+        let text = "An unofficial fan project. Not made or endorsed by T3 Tools, Inc.\nFree and open source: \(SunsetScript.repository.absoluteString.dropFirst(8))"
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: center])])
+    }
     @objc private func settings() { showWindow(); store.paletteOpen = false; store.menuOpen = false; store.settingsOpen.toggle() }
     @objc private func newPrivateTab() { showWindow(); store.paletteOpen = false; store.newTab(isPrivate: true) }
     @objc func printPage() {
@@ -208,10 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         job.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
     @objc private func copyAddress() {
-        guard let url = store.selected?.url else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        store.notice = Notice(text: "Address copied")
+        store.copyAddress()
     }
     @objc private func reload() { store.selected?.reload() }
     @objc private func hardReload() { store.selected?.webView.reloadFromOrigin() }

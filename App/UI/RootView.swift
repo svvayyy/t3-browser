@@ -57,6 +57,15 @@ struct RootView: View {
                     Palette(top: max(min(window.size.height * 0.25, window.size.height * 0.9 - 420), window.size.height * 0.1, 60))
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
+                if let notice = store.notice {
+                    if notice.isLong || !docked {
+                        NoticeText(isFloating: true).padding(.horizontal, 14).frame(height: 36).glass(radius: 10)
+                            .frame(maxWidth: 460).fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, docked ? width : 0).padding(.horizontal, 16).padding(.bottom, 16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .transition(.opacity)
+                    }
+                }
                 if store.settingsOpen { SettingsView().transition(.opacity) }
                 if let start = store.sunsetStart { SunsetView(start: start, sidebarWidth: docked ? width : nil) }
                 if store.joking { JustKidding() }
@@ -64,6 +73,12 @@ struct RootView: View {
             .animation(.easeInOut(duration: 0.2), value: store.paletteOpen)
             .animation(.easeInOut(duration: 0.15), value: store.settingsOpen)
             .animation(.easeOut(duration: 0.18), value: store.sidebarSheet)
+            .task(id: store.notice?.id) {
+                guard let shown = store.notice else { return }
+                try? await Task.sleep(for: .seconds(shown.action == nil ? 4 : 6))
+                if !Task.isCancelled, store.notice == shown { store.notice = nil }
+            }
+            .animation(.easeOut(duration: 0.15), value: store.notice)
             .onChange(of: window.size.width < 768, initial: true) { _, narrow in store.isNarrow = narrow }
         }
         .ignoresSafeArea()

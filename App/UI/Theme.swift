@@ -10,6 +10,8 @@ enum Theme {
     static let muted = pair(0x71717B, 0xA1A1A1)
     static let sidebarIcon = pair(0x86858E, 0x8B8B8B)
     static let primary = pair(0x1B4ED8, 0x346BF1)
+    /// Primary, light enough to read as text on dark surfaces.
+    static let primaryText = pair(0x1B4ED8, 0x7DA2F8)
     static let border = pair(0xE4E4E7, 0xFFFFFF, 1, 0.08)
     static let control = pair(0xD4D4D8, 0xFFFFFF, 1, 0.11)
     static let accent = pair(0xF4F4F5, 0xFFFFFF, 1, 0.04)

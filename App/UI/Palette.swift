@@ -47,6 +47,10 @@ struct Palette: View {
         }
         .onExitCommand { store.paletteOpen = false }
         .onAppear { focused = true }
+        .onDisappear {
+            // Hand the keyboard back to the page, unless the command already put it somewhere.
+            if NSApp.keyWindow?.firstResponder is NSWindow || NSApp.keyWindow == nil { store.focusPage() }
+        }
         .onChange(of: query) { selection = 0 }
     }
 
@@ -141,6 +145,7 @@ struct Palette: View {
     private var commands: [PaletteItem] {
         var list = [
             PaletteItem(id: "new", icon: "plus", title: "New tab", keys: "⌘T") { store.newTab() },
+            PaletteItem(id: "copy", icon: "link", title: "Copy page address", keys: "⇧⌘C", keywords: "url link") { store.copyAddress() },
             PaletteItem(id: "sidebar", icon: "panel-left", title: "Toggle sidebar", keys: "⌘B") { store.toggleSidebar() },
         ]
         if let tab = store.selected {
@@ -149,7 +154,11 @@ struct Palette: View {
         list.append(PaletteItem(id: "sunset", icon: "sunset", title: "Sunset this browser", keywords: "shut down kill quit arc farewell") { store.sunset() })
         if !store.closed.isEmpty { list.append(PaletteItem(id: "reopen", icon: "undo-2", title: "Reopen closed tab", keys: "⇧⌘T") { store.reopen() }) }
         for (value, name) in [("system", "System"), ("light", "Light"), ("dark", "Dark")] where value != store.preferences.appearance && !query.isEmpty {
-            list.append(PaletteItem(id: "look-\(value)", icon: "palette", title: "Appearance: \(name)", keywords: "theme mode") { store.preferences.appearance = value })
+            list.append(PaletteItem(id: "look-\(value)", icon: "palette", title: "Appearance: \(name)", keywords: "theme mode") { store.setAppearance(value) })
+        }
+        if query.count >= 3 {
+            list.append(PaletteItem(id: "kickflip", icon: "refresh-cw", title: "Do a kickflip", keywords: "skate trick") { store.land(.kickflip) })
+            list.append(PaletteItem(id: "tre", icon: "refresh-cw", title: "Do a tre flip", keywords: "skate trick 360") { store.land(.treFlip) })
         }
         if !query.isEmpty {
             list.append(PaletteItem(id: "private", icon: "hat-glasses", title: "New private tab", keys: "⇧⌘N", keywords: "incognito") { store.newTab(isPrivate: true) })

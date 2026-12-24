@@ -32,7 +32,13 @@ private struct SavedState: Codable {
     var zooms: [String: Double]?
 }
 
-struct Notice: Equatable { let id = UUID(); var text: String; var action: String?; var file: URL? }
+struct Notice: Equatable {
+    let id = UUID()
+    var text: String
+    var action: String?
+    var file: URL?
+    var isLong: Bool { text.count > 14 }
+}
 
 @MainActor
 final class BrowserStore: ObservableObject {
@@ -50,6 +56,10 @@ final class BrowserStore: ObservableObject {
     @Published var isNarrow = false { didSet { if isNarrow != oldValue { sidebarSheet = false } } }
     @Published var sidebarSheet = false
     private var zooms: [String: Double] = [:]
+    @Published var trick: (kind: Trick, page: NSImage)?
+    private var closedAt = Date.distantPast
+    private var copies = (day: "", count: 0)
+    private var bragged = false
     @Published var paletteOpen = false
     @Published var findOpen = false
     @Published var menuOpen = false
@@ -79,6 +89,7 @@ final class BrowserStore: ObservableObject {
         let tab = BrowserTab(title: isPrivate ? "Private tab" : "New tab", url: url, isPrivate: isPrivate, popupConfiguration: popup)
         connect(tab)
         tabs.append(tab)
+        if tabs.count == 150, !bragged { bragged = true; notice = Notice(text: "150 tabs. None of them are syncing anywhere.") }
         if select { self.select(tab) }
         if url != nil || popup != nil { _ = tab.webView }
         if url == nil, popup == nil, select { addressFocus += 1 }
@@ -99,7 +110,9 @@ final class BrowserStore: ObservableObject {
         if let url = tab.url, !tab.isPrivate {
             closed.insert(SavedTab(title: tab.title, url: url, isPinned: tab.isPinned), at: 0)
             closed = Array(closed.prefix(20))
-            notice = Notice(text: "Closed tab", action: "Undo")
+            closedAt = Date()
+            let wasLast = !tabs.contains { $0.id != tab.id && $0.url != nil }
+            notice = Notice(text: wasLast ? "That's every tab. Until next time, peace nerds." : "Closed tab", action: "Undo")
         }
         tab.shutDown()
         tabs.remove(at: index)
@@ -113,7 +126,7 @@ final class BrowserStore: ObservableObject {
         let tab = newTab(saved.url)
         tab.title = saved.title
         if saved.isPinned { togglePin(tab) }
-        notice = nil
+        notice = Date().timeIntervalSince(closedAt) < 3 ? Notice(text: "I was wrong. Tab's back.") : nil
     }
 
     func togglePin(_ tab: BrowserTab) {
@@ -150,8 +163,10 @@ final class BrowserStore: ObservableObject {
     }
 
     func focusPage() {
-        guard let view = selected?.webView else { return }
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        // Asking a blank tab for its web view would create one and hide the new tab page.
+        guard let tab = selected, tab.isLoaded || tab.url != nil else { return }
+        let view = tab.webView
+        DispatchQueue.main.async { if let window = view.window { window.makeFirstResponder(view) } else { view.focusWhenShown = true } }
     }
 
     func zoom(_ direction: Int) {
@@ -183,6 +198,36 @@ final class BrowserStore: ObservableObject {
 
     func choose(_ suggestion: Suggestion) {
         if let tab = tabs.first(where: { $0.id == suggestion.tab }) { select(tab); focusPage() } else { open(suggestion.url) }
+    }
+
+    func copyAddress() {
+        guard let url = selected?.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        let today = Date().formatted(.iso8601.year().month().day())
+        copies = (today, copies.day == today ? copies.count + 1 : 1)
+        notice = Notice(text: copies.count == 10 ? "Link copied. That's 10 today. ⌘C is getting jealous." : "Link copied")
+    }
+
+    func setAppearance(_ look: String) {
+        let hour = Calendar.current.component(.hour, from: Date())
+        guard look == "light", preferences.appearance != "light", hour >= 22 || hour < 6 else { preferences.appearance = look; return }
+        notice = Notice(text: "Flashbang warning.")
+        Task { try? await Task.sleep(for: .seconds(1)); preferences.appearance = look }
+    }
+
+    func land(_ kind: Trick) {
+        guard trick == nil, let tab = selected, tab.isLoaded, tab.failure == nil else { notice = Notice(text: "Open a page first. Can't flip nothing."); return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { notice = Notice(text: "Landed it. You had to be there."); return }
+        tab.webView.takeSnapshot(with: nil) { [weak self] image, _ in
+            if let image { self?.trick = (kind, image) }
+        }
+    }
+
+    func finishTrick() {
+        guard let done = trick else { return }
+        trick = nil
+        notice = Notice(text: done.kind.landed)
     }
 
     func sunset() {

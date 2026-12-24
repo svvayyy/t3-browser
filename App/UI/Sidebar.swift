@@ -64,29 +64,35 @@ struct Sidebar: View {
         HStack(spacing: 4) {
             IconButton(icon: "history", label: "History (⌘Y)", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) { store.paletteOpen = true }
             IconButton(icon: "palette", label: "Switch between light and dark", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) {
-                store.preferences.appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "light" : "dark"
+                store.setAppearance(NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "light" : "dark")
             }
             IconButton(icon: "settings", label: "Settings (⌘,)", box: 32, glyph: 16, tint: Theme.sidebarIcon, hoverFill: Theme.rowHover) { store.sidebarSheet = false; store.settingsOpen = true }
             Spacer(minLength: 4)
-            if let notice = store.notice {
-                HStack(spacing: 4) {
-                    Text(notice.text).foregroundStyle(Theme.muted).truncationMode(.middle)
-                    if let action = notice.action {
-                        Button(action) {
-                            if let file = notice.file { NSWorkspace.shared.activateFileViewerSelecting([file]) } else { store.reopen() }
-                            store.notice = nil
-                        }
-                        .buttonStyle(.plain).fontWeight(.medium).foregroundStyle(Theme.sidebarText)
-                    }
-                }
-                .font(.system(size: 11)).lineLimit(1).padding(.trailing, 6)
-                .task(id: notice.id) {
-                    try? await Task.sleep(for: .seconds(6))
-                    if !Task.isCancelled { store.notice = nil }
-                }
-            }
+            NoticeText()
         }
         .padding(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+    }
+}
+
+/// Short messages: "Closed tab, Undo". Long ones do not fit beside the buttons, so RootView floats those over the page.
+struct NoticeText: View {
+    var isFloating = false
+    @EnvironmentObject private var store: BrowserStore
+
+    var body: some View {
+        if let notice = store.notice, isFloating || !notice.isLong {
+            HStack(spacing: isFloating ? 10 : 4) {
+                Text(notice.text).foregroundStyle(isFloating ? Theme.text : Theme.muted).truncationMode(.middle)
+                if let action = notice.action {
+                    Button(action) {
+                        store.notice = nil
+                        if let file = notice.file { NSWorkspace.shared.activateFileViewerSelecting([file]) } else { store.reopen() }
+                    }
+                    .buttonStyle(.plain).fontWeight(.medium).foregroundStyle(isFloating ? Theme.primaryText : Theme.sidebarText)
+                }
+            }
+            .font(.system(size: isFloating ? 13 : 11)).lineLimit(1).padding(.trailing, isFloating ? 0 : 6)
+        }
     }
 }
 

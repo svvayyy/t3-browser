@@ -37,8 +37,9 @@ struct TabContent: View {
             ZStack(alignment: .topTrailing) {
                 if tab.url == nil && !tab.isLoaded { NewTabPage() } else {
                     WebHost(tab: tab)
-                    if let failure = tab.failure { ErrorPage(tab: tab, reason: failure) }
+                    if let failure = tab.failure { ErrorPage(tab: tab, failure: failure) }
                 }
+                if let trick = store.trick { TrickView(trick: trick.kind, page: trick.page) { store.finishTrick() } }
                 if store.findOpen, tab.isLoaded { FindBar(tab: tab).padding(12) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,7 +173,7 @@ struct NewTabPage: View {
                     tile.overlay { Icon("globe", 18).foregroundStyle(Theme.muted) }
                 }
                 VStack(spacing: 8) {
-                    Text("Nothing here yet").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Nothing here yet. Enjoy it while it lasts.").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
                     Text("Type an address above, or press ⌘K to search.").font(.system(size: 14)).foregroundStyle(Theme.muted)
                 }
             }
@@ -191,6 +192,11 @@ struct NewTabPage: View {
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border.opacity(0.7)) }
                 }
                 .padding(.horizontal, 20).padding(.vertical, 32).frame(maxWidth: 576)
+                .overlay(alignment: .bottom) {
+                    if Calendar.current.dateComponents([.month, .day], from: Date()) == DateComponents(month: 12, day: 22) {
+                        Text("Arc's last day was December 22, 2026. Thanks for the sidebar.").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
                 .frame(maxWidth: .infinity)
             }
         }
@@ -226,17 +232,18 @@ private struct RecentRow: View {
 
 struct ErrorPage: View {
     @ObservedObject var tab: BrowserTab
-    let reason: String
+    let failure: PageFailure
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Icon("triangle-alert", 40).foregroundStyle(Theme.muted.opacity(0.7)).padding(.bottom, 12)
-            Text("This site can't be reached").font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.text)
-            Text(reason).font(.system(size: 14)).foregroundStyle(Theme.muted).textSelection(.enabled)
+            Text(failure.title).font(.system(size: 24, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(failure.hint).font(.system(size: 14)).foregroundStyle(Theme.muted)
             Button { tab.reload() } label: {
                 Text("Reload").font(.system(size: 14, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 10).frame(height: 28)
                     .background(Theme.primary, in: .rect(cornerRadius: 8))
             }
             .buttonStyle(PressScale()).padding(.top, 12)
+            Text(failure.reason).font(.system(size: 12)).foregroundStyle(Theme.muted).textSelection(.enabled).padding(.top, 8)
         }
         .padding(32).frame(maxWidth: 576, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.canvas)
@@ -255,7 +262,7 @@ struct FindBar: View {
             TextField("Find in page", text: $query).textFieldStyle(.plain).font(.system(size: 14)).focused($focused)
                 .onSubmit { find(backwards: NSEvent.modifierFlags.contains(.shift)); focused = true }
                 .onChange(of: query) { find() }
-            if missing { Text("0/0").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.danger).frame(minWidth: 40) }
+            if missing { Text("0/0").help("0 matches. We checked twice.").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.danger).frame(minWidth: 40) }
             IconButton(icon: "chevron-up", label: "Previous match", glyph: 16) { find(backwards: true) }
             IconButton(icon: "chevron-down", label: "Next match", glyph: 16) { find() }
             IconButton(icon: "x", label: "Close", glyph: 16) { close() }

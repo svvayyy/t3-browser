@@ -32,15 +32,15 @@ struct SettingsView: View {
                         }
                         section {
                             row("Appearance", "Pages that support it follow along.") {
-                                Picker("Appearance", selection: $store.preferences.appearance) {
+                                Picker("Appearance", selection: Binding(get: { store.preferences.appearance }, set: { store.setAppearance($0) })) {
                                     Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
                                 }
                                 .labelsHidden().pickerStyle(.segmented).fixedSize()
                             }
                             line
-                            row("Smooth scrolling", "Glides between the steps of a mouse wheel.") { Toggle("Smooth scrolling", isOn: $store.preferences.smoothScrolling).toggleStyle(.switch).labelsHidden() }
+                            row("Smooth scrolling", "Glides between the steps of a mouse wheel.") { Toggle("Smooth scrolling", isOn: $store.preferences.smoothScrolling).toggleStyle(.switch).tint(Theme.primary).labelsHidden() }
                             line
-                            row("Fit pages to the window", "Shrinks pages that are too wide instead of cutting them off.") { Toggle("Fit pages to the window", isOn: $store.preferences.fitNarrowPages).toggleStyle(.switch).labelsHidden() }
+                            row("Fit pages to the window", "Shrinks pages that are too wide instead of cutting them off.") { Toggle("Fit pages to the window", isOn: $store.preferences.fitNarrowPages).toggleStyle(.switch).tint(Theme.primary).labelsHidden() }
                         }
                         section {
                             row("Browsing data", "Clears history, cookies and cache. You will be signed out of sites.") {

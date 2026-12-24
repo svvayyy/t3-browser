@@ -23,8 +23,11 @@ final class DebugDriver {
                 case "type": value.forEach { key(String($0), 0, [], window) }
                 case "key": let p = value.split(separator: " ").map(String.init); key(named[p[0]]?.0 ?? p[0], named[p[0]]?.1 ?? 0, p.contains("cmd") ? .command : [], window)
                 case "shot": shoot(window, value)
-                case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.zoom ?? 0, "fit", store.selected?.fit ?? 0, "narrow", store.isNarrow, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
+                case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure?.title ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.zoom ?? 0, "fit", store.selected?.fit ?? 0, "narrow", store.isNarrow, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
                 case "record": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1])
+                case "blank": print("STATE colors", colors(window), "in", store.selected?.title.prefix(20) ?? "-"); fflush(stdout)
+                case "tab": if let n = Int(value), store.tabs.indices.contains(n) { store.select(store.tabs[n]) }
+                case "flip": store.land(value == "tre" ? .treFlip : .kickflip)
                 case "js": if let tab = store.selected, tab.isLoaded { print("JS", (try? await tab.webView.evaluateJavaScript(value)).map { "\($0)" } ?? "failed"); fflush(stdout) }
                 case "wheel": let n = value.split(separator: " ").compactMap { Double($0) }; wheel(n[0], n[1], notches: Int32(n[2]), window)
                 case "quit": NSApp.terminate(nil)
@@ -104,6 +107,18 @@ final class DebugDriver {
             input.markAsFinished()
             writer.finishWriting { print("STATE capture", frames, "frames", width, height); fflush(stdout) }
         }
+    }
+
+    /// How many different colors the page area shows. One or two means a blank page.
+    private static func colors(_ window: NSWindow) -> Int {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+              let image = unsafeBitCast(symbol, to: Capture.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 | 1 << 4)?.takeRetainedValue() else { return -1 }
+        let rep = NSBitmapImageRep(cgImage: image)
+        var seen = Set<String>()
+        for x in stride(from: rep.pixelsWide * 2 / 5, to: rep.pixelsWide - 20, by: 9) { for y in stride(from: 80, to: rep.pixelsHigh - 40, by: 11) {
+            if let c = rep.colorAt(x: x, y: y) { seen.insert("\(Int(c.redComponent * 255)),\(Int(c.greenComponent * 255)),\(Int(c.blueComponent * 255))") }
+        } }
+        return seen.count
     }
 
     private static func shoot(_ window: NSWindow, _ path: String) {

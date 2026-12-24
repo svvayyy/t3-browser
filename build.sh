@@ -7,4 +7,4 @@ filter='error:|\.swift:[0-9]+:[0-9]+: warning|Test Case.*(passed|failed)|\*\* '
 set -o pipefail
 if [[ $1 == app ]]; then perl -e 'alarm shift; exec @ARGV' 540 xcodebuild build -configuration Release $common 2>&1 | grep -E $filter
 elif [[ $1 == debug ]]; then perl -e 'alarm shift; exec @ARGV' 540 xcodebuild build -configuration Debug $common 2>&1 | grep -E $filter
-else perl -e 'alarm shift; exec @ARGV' 540 xcodebuild test -test-timeouts-enabled YES -default-test-execution-time-allowance 60 $common 2>&1 | grep -E $filter; fi | sort -u | grep -v "linkd\|pboard" | tail -40
+else perl -e 'alarm shift; exec @ARGV' 540 xcodebuild test -test-timeouts-enabled YES -default-test-execution-time-allowance 60 $common 2>&1 | grep -E $filter; fi | sort -u | grep -v "linkd\|pboard\|Assertion" | tail -60
