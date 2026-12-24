@@ -11,6 +11,8 @@ final class AddressParserTests: XCTestCase {
         check(" github.com/pingdotgg?a=1 ", "https://github.com/pingdotgg?a=1")
         check("http://example.com", "http://example.com")
         check("localhost:3000/x", "http://localhost:3000/x")
+        check("router:8080", "http://router:8080")
+        check("example.com.", "https://example.com.")
         check("192.168.1.5:8080", "http://192.168.1.5:8080")
     }
 

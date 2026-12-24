@@ -60,7 +60,7 @@ struct Toolbar: View {
     var body: some View {
         HStack(spacing: 4) {
             HStack(spacing: 2) {
-                IconButton(icon: "arrow-left", label: "Back (⌘[)") { tab.webView.goBack() }.disabled(!tab.canGoBack)
+                IconButton(icon: "arrow-left", label: "Back (⌘[)") { tab.goBack() }.disabled(!tab.canGoBack && !tab.failedBeforeShowing)
                 IconButton(icon: "arrow-right", label: "Forward (⌘])") { tab.webView.goForward() }.disabled(!tab.canGoForward)
                 IconButton(icon: "refresh-cw", label: tab.isLoading ? "Stop" : "Reload (⌘R)", spinning: tab.isLoading) {
                     if tab.isLoading { tab.webView.stopLoading() } else { tab.reload() }
@@ -68,6 +68,10 @@ struct Toolbar: View {
                 .disabled(tab.url == nil)
             }
             if tab.isPrivate { Icon("hat-glasses", 16).foregroundStyle(Theme.muted).padding(.leading, 4).help("Private tab: no history, and cookies are gone when the last one closes") }
+            if tab.isUnencrypted, !focused {
+                HStack(spacing: 4) { Icon("lock-open", 12); Text("Not secure").font(.system(size: 12, weight: .medium)) }
+                    .foregroundStyle(Theme.muted).padding(.leading, 6).fixedSize().help("This page was sent without encryption. Don't type passwords here.")
+            }
             AddressField(url: tab.url?.absoluteString ?? "", focusRequest: store.addressFocus, isFocused: $focused,
                          complete: { Suggestions.completion($0, in: store.history) },
                          edited: { text in suggestions = text.map(store.suggestions(for:)) ?? []; choice = 0 },

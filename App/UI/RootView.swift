@@ -120,7 +120,7 @@ struct MoreMenu: View {
     var body: some View {
         VStack(spacing: 0) {
             MenuRow(title: "Find on page", keys: "⌘F", enabled: tab.isLoaded) { store.findOpen = true }
-            MenuRow(title: "Hard reload", keys: "⇧⌘R", enabled: tab.isLoaded) { tab.webView.reloadFromOrigin() }
+            MenuRow(title: "Hard reload", keys: "⇧⌘R", enabled: tab.isLoaded) { tab.reload(fromOrigin: true) }
             MenuRow(title: tab.isPinned ? "Unpin tab" : "Pin tab", keys: "⇧⌘P") { store.togglePin(tab) }
             line
             HStack(spacing: 4) {

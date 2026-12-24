@@ -9,8 +9,9 @@ enum AddressParser {
         if ["http://", "https://", "file://"].contains(where: lower.hasPrefix) || lower == "about:blank" {
             return URL(string: text) ?? engine.url(for: text)
         }
-        if !text.contains(where: \.isWhitespace), let host = host(in: text), isAddress(host) {
-            let scheme = isLocal(host) ? "http" : "https"
+        if !text.contains(where: \.isWhitespace), let host = host(in: text), isAddress(host) || hasPort(text) {
+            // A bare name with a port is a machine on the network, like router:8080.
+            let scheme = isLocal(host) || !host.contains(".") ? "http" : "https"
             return URL(string: "\(scheme)://\(text)") ?? engine.url(for: text)
         }
         return engine.url(for: text)
@@ -20,6 +21,8 @@ enum AddressParser {
         guard !text.contains("@") else { return nil }
         return URLComponents(string: "http://\(text)")?.host
     }
+
+    private static func hasPort(_ text: String) -> Bool { URLComponents(string: "http://\(text)")?.port != nil }
 
     private static func isLocal(_ host: String) -> Bool {
         host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || isIPv4(host) || host.hasPrefix("[")
@@ -32,6 +35,7 @@ enum AddressParser {
 
     private static func isAddress(_ host: String) -> Bool {
         if isLocal(host) { return true }
+        let host = host.hasSuffix(".") ? String(host.dropLast()) : host
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }), let last = labels.last else { return false }
         return last.count >= 2 && last.contains(where: \.isLetter)

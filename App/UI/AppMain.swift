@@ -116,7 +116,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { window.makeKeyAndOrderFront(nil); return true }
-    func applicationWillTerminate(_ note: Notification) { store?.save() }
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard BrowserTab.isDownloading else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "A download is still running. Quit anyway?"
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+    func applicationWillTerminate(_ note: Notification) { store?.save(); BrowserTab.dropUnfinishedDownloads() }
     func windowDidUpdate(_ note: Notification) { window?.placeTrafficLights() }
     func windowDidResize(_ note: Notification) { window.placeTrafficLights() }
     func windowDidBecomeKey(_ note: Notification) { window?.placeTrafficLights() }
@@ -181,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // No closing real tabs in the middle of the bit.
         if store.sunsetStart != nil, item.target === self || item.target == nil, item.action != #selector(NSApplication.terminate(_:)) { return false }
         return switch item.action {
-        case #selector(back): store.selected?.canGoBack == true
+        case #selector(back): store.selected?.canGoBack == true || store.selected?.failedBeforeShowing == true
         case #selector(forward): store.selected?.canGoForward == true
         case #selector(reopenTab): !store.closed.isEmpty
         case #selector(find), #selector(reload), #selector(hardReload), #selector(zoom(_:)), #selector(printPage): store.selected?.isLoaded == true
@@ -218,9 +226,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.copyAddress()
     }
     @objc private func reload() { store.selected?.reload() }
-    @objc private func hardReload() { store.selected?.webView.reloadFromOrigin() }
+    @objc private func hardReload() { store.selected?.reload(fromOrigin: true) }
     @objc private func zoom(_ item: NSMenuItem) { store.zoom(item.tag) }
-    @objc private func back() { store.selected?.webView.goBack() }
+    @objc private func back() { store.selected?.goBack() }
     @objc private func forward() { store.selected?.webView.goForward() }
     @objc private func pin() { if let tab = store.selected { store.togglePin(tab) } }
     @objc private func nextTab() { store.step(1) }

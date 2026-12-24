@@ -18,6 +18,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 
     /// Asks the owner to open a page in a new tab. Returns the web view WebKit must use for popups.
     let isPrivate: Bool
+    var openerID: UUID?
     var fitsWidth = true { didSet { if fitsWidth != oldValue { fitSoon() } } }
     /// What the person chose. The page may be drawn smaller to fit.
     var zoom = 1.0 { didSet { applyZoom() } }
@@ -30,7 +31,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     var didFinishPage: ((BrowserTab) -> Void)?
     var requestClose: ((BrowserTab) -> Void)?
     var didDownload: ((Notice) -> Void)?
-    private var downloads: [ObjectIdentifier: URL] = [:]
+    /// Running downloads hold on to their tab, so closing it does not stop them.
+    private static var downloads: [ObjectIdentifier: (tab: BrowserTab, part: URL, name: String)] = [:]
+    static var isDownloading: Bool { !downloads.isEmpty }
+    /// True when the page never arrived, so the web view is still on the page before it.
+    @Published private(set) var failedBeforeShowing = false
+    private var dialogs = 0
+    private var dialogsBlocked = false
 
     private var watchers: [NSKeyValueObservation] = []
     private var popupConfiguration: WKWebViewConfiguration?
@@ -56,6 +63,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
             return fresh
         }()
         configuration.preferences.isElementFullscreenEnabled = true
+        // On by default on the Mac, which lets any page open windows without a click.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         let view = PageView(frame: .zero, configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
@@ -121,6 +130,24 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         if isLoaded { webView.load(URLRequest(url: target)) } else { pendingURL = target; _ = webView }
     }
 
+    /// Plain http from anywhere but this Mac.
+    var isUnencrypted: Bool {
+        guard failure == nil, url?.scheme == "http", let host = url?.host else { return false }
+        return !(["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".localhost"))
+    }
+
+    func goBack() {
+        if failedBeforeShowing, webView.url != nil { failure = nil; showCurrentAddress() } else { webView.goBack() }
+    }
+
+    /// The address and title always belong to the page on screen, never to one that did not arrive.
+    private func showCurrentAddress() {
+        failedBeforeShowing = false
+        guard let current = webView.url else { return }
+        url = current
+        if let name = webView.title, !name.isEmpty { title = name }
+    }
+
     func shutDown() {
         watchers = []
         fitting?.cancel()
@@ -133,8 +160,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.loadHTMLString("", baseURL: nil)
     }
 
-    func reload() {
-        if failure != nil, let url { load(url) } else { webView.reload() }
+    func reload(fromOrigin: Bool = false) {
+        // A load that was stopped or failed left nothing in the web view to reload.
+        if failure != nil || webView.url == nil, let url { load(url) } else if fromOrigin { webView.reloadFromOrigin() } else { webView.reload() }
     }
 
     private func watch(_ view: WKWebView) {
@@ -143,7 +171,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
                 if let title = view.title, !title.isEmpty { self?.title = title }
             } },
             view.observe(\.url) { [weak self] view, _ in MainActor.assumeIsolated {
-                if let url = view.url { self?.url = url }
+                guard let self, let url = view.url, url != self.url else { return }
+                self.url = url
+                // Sites like YouTube and GitHub change pages without loading one.
+                if !view.isLoading { self.recordSoon() }
             } },
             view.observe(\.isLoading) { [weak self] view, _ in MainActor.assumeIsolated { self?.isLoading = view.isLoading } },
             view.observe(\.estimatedProgress) { [weak self] view, _ in MainActor.assumeIsolated { self?.progress = view.estimatedProgress } },
@@ -154,9 +185,24 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
 }
 
 extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { failure = nil }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        failure = nil
+        failedBeforeShowing = false
+        if let current = webView.url { url = current }
+        // Started by the page, not from the address field: the old page is still showing, so its title stays too.
+        if webView.url == webView.backForwardList.currentItem?.url { showCurrentAddress() }
+    }
+    private func recordSoon() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if let self, !self.isLoading, self.failure == nil { self.didFinishPage?(self) }
+        }
+    }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         neededWidth = 0
+        dialogs = 0
+        dialogsBlocked = false
+        if webView.title?.isEmpty != false, let url = webView.url { title = url.lastPathComponent.count > 1 ? url.lastPathComponent : url.host ?? url.absoluteString }
         didCommitPage?(self)
         applyZoom()
         fitSoon()
@@ -166,15 +212,16 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         fitSoon()
         Task { await loadFavicon() }
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { show(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {}  // The page is already on screen, so keep what arrived.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { show(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { failure = .crash }
 
     private func show(_ error: Error) {
         let error = error as NSError
         // Cancelled loads and loads that turned into downloads are not failures.
-        if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
-        if let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL { url = failed }
+        if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && [102, 204].contains(error.code)) { return showCurrentAddress() }
+        if let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL { url = failed; title = failed.host ?? failed.absoluteString }
+        failedBeforeShowing = true
         failure = PageFailure(error, url: url, isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
@@ -187,9 +234,38 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         }
         if action.shouldPerformDownload { return decisionHandler(.download) }
         if ["http", "https", "about", "blob", "data", "file"].contains(scheme) { return decisionHandler(.allow) }
-        // mailto:, zoommtg: and friends go to their own app, only when the person clicked.
-        if action.navigationType == .linkActivated { NSWorkspace.shared.open(target) }
         decisionHandler(.cancel)
+        // Pages can fake a click, and sites like Zoom use a script instead of a link. So always ask. Frames never get to.
+        if action.sourceFrame.isMainFrame, webView.window != nil, !dialogsBlocked, !["javascript", "applewebdata"].contains(scheme) { openOutside(target, from: action.sourceFrame) }
+        if webView.url == nil, webView.backForwardList.currentItem == nil { requestClose?(self) }
+    }
+
+    private func openOutside(_ target: URL, from frame: WKFrameInfo) {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: target) else { return }
+        let name = FileManager.default.displayName(atPath: app.path)
+        if ask("This page wants to open \(target.scheme ?? "a link") in another app.", frame, buttons: ["Open \(name)", "Cancel"]) { NSWorkspace.shared.open(target) }
+    }
+
+    /// Sign-in boxes for routers, staging sites and other pages behind basic authentication.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod) else { return completionHandler(.performDefaultHandling, nil) }
+        let name = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24)), password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        name.placeholderString = "User name"; password.placeholderString = "Password"
+        name.nextKeyView = password
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        box.addSubview(name); box.addSubview(password)
+        let alert = NSAlert()
+        alert.messageText = "Sign in to \(space.host)"
+        alert.informativeText = (challenge.previousFailureCount > 0 ? "That didn't work. Try again." : "This site asks for a user name and password.")
+            + (space.receivesCredentialSecurely ? "" : " They will be sent without encryption.")
+        alert.addButton(withTitle: "Sign In"); alert.addButton(withTitle: "Cancel")
+        alert.accessoryView = box
+        alert.window.initialFirstResponder = name
+        // Going on without a password shows the site's own "not allowed" page.
+        guard alert.runModal() == .alertFirstButtonReturn else { return completionHandler(.useCredential, nil) }
+        completionHandler(.useCredential, URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession))
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -204,8 +280,15 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         decisionHandler(response.canShowMIMEType && !isAttachment ? .allow : .download)
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { keep(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { keep(download) }
+
+    private func keep(_ download: WKDownload) {
+        download.delegate = self
+        Self.downloads[ObjectIdentifier(download)] = (self, URL(fileURLWithPath: "/dev/null"), "")
+        // A tab that was only opened for the download has nothing to show.
+        if webView.url == nil || webView.backForwardList.currentItem == nil { requestClose?(self) }
+    }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor () -> Void) {
@@ -226,7 +309,11 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     }
 
     private func ask(_ message: String, _ frame: WKFrameInfo, buttons: [String], field: NSTextField? = nil) -> Bool {
+        guard !dialogsBlocked else { return false }
+        dialogs += 1
         let alert = NSAlert()
+        if dialogs > 1 { alert.showsSuppressionButton = true; alert.suppressionButton?.title = "Don't let this page ask again" }
+        defer { if alert.suppressionButton?.state == .on { dialogsBlocked = true } }
         alert.messageText = frame.securityOrigin.host.isEmpty ? "This page says" : "\(frame.securityOrigin.host) says"
         alert.informativeText = message
         buttons.forEach { alert.addButton(withTitle: $0) }
@@ -251,6 +338,14 @@ extension BrowserTab: WKDownloadDelegate {
         guard let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return completionHandler(nil) }
         // Only the last part of the name counts, so a site cannot pick another folder.
         let name = (suggestedFilename as NSString).lastPathComponent
+        // Half a file must not look like a whole one, so it gets its real name at the end.
+        let part = folder.appendingPathComponent("\(name).\(UUID().uuidString.prefix(4)).download")
+        Self.downloads[ObjectIdentifier(download)] = (self, part, name)
+        didDownload?(Notice(text: "Downloading \(name)"))
+        completionHandler(part)
+    }
+
+    private static func freeName(_ name: String, in folder: URL) -> URL {
         let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
         var target = folder.appendingPathComponent(name)
         var copy = 2
@@ -258,18 +353,20 @@ extension BrowserTab: WKDownloadDelegate {
             target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(copy)" : "\(base) \(copy).\(ext)")
             copy += 1
         }
-        downloads[ObjectIdentifier(download)] = target
-        didDownload?(Notice(text: "Downloading \(name)"))
-        completionHandler(target)
+        return target
     }
 
+    static func dropUnfinishedDownloads() { downloads.values.filter { !$0.name.isEmpty }.forEach { try? FileManager.default.removeItem(at: $0.part) } }
+
     func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        guard let item = Self.downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let file = Self.freeName(item.name, in: item.part.deletingLastPathComponent())
+        do { try FileManager.default.moveItem(at: item.part, to: file) } catch { didDownload?(Notice(text: "Couldn't save \(item.name)")); return }
         didDownload?(Notice(text: file.lastPathComponent, action: "Show", file: file))
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        downloads[ObjectIdentifier(download)] = nil
+        if let item = Self.downloads.removeValue(forKey: ObjectIdentifier(download)), !item.name.isEmpty { try? FileManager.default.removeItem(at: item.part) }
         didDownload?(Notice(text: "Download failed. Nobody's proud of this one."))
     }
 }
@@ -281,6 +378,9 @@ extension BrowserTab {
         Task { try? await Task.sleep(for: .seconds(1)); await loadFavicon() }
     }
 
+    /// Keeps no cookies or cache, so private tabs leave nothing on disk.
+    private static let icons = URLSession(configuration: .ephemeral)
+
     /// Asks the site itself for its icon. Nothing goes to a third-party icon service.
     private func loadFavicon() async {
         guard let page = webView.url, ["http", "https"].contains(page.scheme ?? "") else { favicon = nil; return }
@@ -290,7 +390,7 @@ extension BrowserTab {
         var candidates = ((try? await webView.evaluateJavaScript(script)) as? [String] ?? []).compactMap(URL.init(string:))
         if let root = URL(string: "/favicon.ico", relativeTo: page)?.absoluteURL { candidates.append(root) }
         for candidate in candidates.prefix(5) where ["http", "https", "data"].contains(candidate.scheme ?? "") {
-            guard let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: candidate, timeoutInterval: 5)),
+            guard let (data, _) = try? await Self.icons.data(for: URLRequest(url: candidate, timeoutInterval: 5)),
                   data.count < 1_000_000, let image = NSImage(data: data), image.isValid else { continue }
             guard webView.url?.host == page.host else { return }
             image.isTemplate = image.isOneShade

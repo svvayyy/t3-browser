@@ -105,9 +105,11 @@ final class BrowserStore: ObservableObject {
         if tab.url != nil { focusPage() }
     }
 
-    func close(_ tab: BrowserTab) {
+    func close(_ tab: BrowserTab) { close(tab, quietly: false) }
+
+    private func close(_ tab: BrowserTab, quietly: Bool) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        if let url = tab.url, !tab.isPrivate {
+        if let url = tab.url, !tab.isPrivate, !quietly {
             closed.insert(SavedTab(title: tab.title, url: url, isPinned: tab.isPinned), at: 0)
             closed = Array(closed.prefix(20))
             closedAt = Date()
@@ -254,10 +256,16 @@ final class BrowserStore: ObservableObject {
         tab.openInNewTab = { [weak self, weak opener = tab] request, configuration in
             guard let self else { return nil }
             let tab = self.newTab(request?.url, select: configuration != nil, popup: configuration, isPrivate: opener?.isPrivate ?? false)
+            if configuration != nil { tab.openerID = opener?.id }
             return configuration == nil ? nil : tab.webView
         }
         tab.didFinishPage = { [weak self] in self?.record($0) }
-        tab.requestClose = { [weak self] in self?.close($0) }
+        tab.requestClose = { [weak self] tab in
+            guard let self else { return }
+            // A sign-in window goes back to the page that opened it, and closing itself is not worth an Undo.
+            if self.selectedID == tab.id, let opener = self.tabs.first(where: { $0.id == tab.openerID }) { self.select(opener) }
+            self.close(tab, quietly: true)
+        }
         tab.didDownload = { [weak self] in self?.notice = $0 }
     }
 
