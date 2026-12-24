@@ -22,6 +22,16 @@ final class BrowserWindow: NSWindow {
         return super.performKeyEquivalent(with: event)
     }
 
+    #if DEBUG
+    // A locked Mac never makes a window active. Scripted runs should still look the way people see it.
+    private static let isScripted = UserDefaults.standard.string(forKey: "debugCommands") != nil
+    override var isKeyWindow: Bool { Self.isScripted || super.isKeyWindow }
+    override var isMainWindow: Bool { Self.isScripted || super.isMainWindow }
+    @objc(_hasActiveAppearance) func scriptedActiveAppearance() -> Bool { isKeyWindow }
+    @objc(_hasActiveControls) func scriptedActiveControls() -> Bool { isKeyWindow }
+    @objc(hasKeyAppearance) func scriptedKeyAppearance() -> Bool { isKeyWindow }
+    #endif
+
     func placeTrafficLights() {
         guard !styleMask.contains(.fullScreen), let close = standardWindowButton(.closeButton),
               let bar = close.superview, let container = bar.superview else { return }

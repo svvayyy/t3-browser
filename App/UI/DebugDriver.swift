@@ -21,6 +21,9 @@ final class DebugDriver {
                 case "size": let n = value.split(separator: " ").compactMap { Double($0) }; window.setContentSize(NSSize(width: n[0], height: n[1]))
                 case "click", "hover", "double": let n = value.split(separator: " ").compactMap { Double($0) }; mouse(parts[0], n[0], n[1], window)
                 case "type": value.forEach { key(String($0), 0, [], window) }
+                case "slowtype": for letter in value { key(String(letter), 0, [], window); try? await Task.sleep(for: .milliseconds(Int.random(in: 70...120))) }
+                case "resize": let n = value.split(separator: " ").compactMap { Double($0) }; await resize(window, to: NSSize(width: n[0], height: n[1]), over: n[2])
+                case "film": let p = value.split(separator: " ").map(String.init); record(window.windowNumber, seconds: Double(p[0])!, to: p[1], staged: true)
                 case "key": let p = value.split(separator: " ").map(String.init); key(named[p[0]]?.0 ?? p[0], named[p[0]]?.1 ?? 0, p.contains("cmd") ? .command : [], window)
                 case "shot": shoot(window, value)
                 case "print": print("STATE", "tabs", store.tabs.map { "\($0.title.prefix(18))|pin=\($0.isPinned)|icon=\($0.favicon != nil)|fail=\($0.failure?.title ?? "-")" }, "selected", store.tabs.firstIndex { $0.id == store.selectedID } ?? -1, "sunset", store.sunsetStart != nil, "joking", store.joking, "palette", store.paletteOpen, "find", store.findOpen, "menu", store.menuOpen, "sidebar", store.sidebarOpen, "zoom", store.selected?.zoom ?? 0, "fit", store.selected?.fit ?? 0, "narrow", store.isNarrow, "lights", window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? .zero, "url", store.selected?.url?.absoluteString ?? "-", "notice", store.notice?.text ?? "-", "frame", window.frame, "responder", type(of: window.firstResponder!)); fflush(stdout)
@@ -78,13 +81,13 @@ final class DebugDriver {
     }
 
     /// Films the window from a background queue at up to 60 frames a second. Frame times are real, so playback speed is true.
-    private static func record(_ number: Int, seconds: Double, to path: String) {
+    private static func record(_ number: Int, seconds: Double, to path: String, staged: Bool = false) {
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return }
         let capture = unsafeBitCast(symbol, to: Capture.self)
         DispatchQueue.global(qos: .userInitiated).async {
             func frame() -> CGImage? { capture(.null, 1 << 3, UInt32(number), 1 | 1 << 3)?.takeRetainedValue() }
             guard let first = frame() else { return print("capture failed") }
-            let width = first.width & ~1, height = first.height & ~1, url = URL(fileURLWithPath: path)
+            let width = staged ? 2560 : first.width & ~1, height = staged ? 1440 : first.height & ~1, url = URL(fileURLWithPath: path)
             try? FileManager.default.removeItem(at: url)
             guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return print("capture failed") }
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
@@ -93,26 +96,49 @@ final class DebugDriver {
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height])
             writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
-            let start = CACurrentMediaTime()
+            // One queue takes pictures, another draws and saves them, so neither waits for the other.
+            let start = CACurrentMediaTime(), writing = DispatchQueue(label: "film"), slots = DispatchSemaphore(value: 8)
             var frames = 0, last = -1.0
+            let set = staged ? Stage(width: width, height: height, window: first) : nil
             while CACurrentMediaTime() - start < seconds {
                 let time = CACurrentMediaTime() - start
-                if time - last < 1.0 / 60 { usleep(1000); continue }
+                if time - last < 1.0 / 60 { usleep(500); continue }
                 last = time
-                guard input.isReadyForMoreMediaData, let image = frame(), let pool = adaptor.pixelBufferPool else { continue }
-                var made: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-                guard let buffer = made else { continue }
-                CVPixelBufferLockBaseAddress(buffer, [])
-                let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
-                                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-                context?.setFillColor(.black); context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
-                context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-                if adaptor.append(buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: 6000)) { frames += 1 }
+                guard let image = frame() else { continue }
+                slots.wait()
+                writing.async {
+                    defer { slots.signal() }
+                    guard input.isReadyForMoreMediaData, let pool = adaptor.pixelBufferPool else { return }
+                    var made: CVPixelBuffer?
+                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
+                    guard let buffer = made else { return }
+                    CVPixelBufferLockBaseAddress(buffer, [])
+                    if let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                               space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                        context.interpolationQuality = .none
+                        if let set { set.draw(image, in: context) } else {
+                            context.setFillColor(.black); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                        }
+                    }
+                    CVPixelBufferUnlockBaseAddress(buffer, [])
+                    if adaptor.append(buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: 6000)) { frames += 1 }
+                }
             }
+            writing.sync {}
             input.markAsFinished()
             writer.finishWriting { print("STATE capture", frames, "frames", width, height); fflush(stdout) }
+        }
+    }
+
+    private static func resize(_ window: NSWindow, to size: NSSize, over seconds: Double) async {
+        let from = window.frame, start = CACurrentMediaTime()
+        while true {
+            let time = min((CACurrentMediaTime() - start) / seconds, 1), t = time * time * (3 - 2 * time)
+            let width = (from.width + (size.width - from.width) * t).rounded(), height = (from.height + (size.height - from.height) * t).rounded()
+            window.setFrame(NSRect(x: from.minX, y: from.maxY - height, width: width, height: height), display: true)
+            if time >= 1 { return }
+            try? await Task.sleep(for: .milliseconds(8))
         }
     }
 
@@ -133,6 +159,63 @@ final class DebugDriver {
         guard let image = unsafeBitCast(symbol, to: Capture.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 | 1 << 4)?.takeRetainedValue(),
               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return print("capture failed") }
         try? data.write(to: URL(fileURLWithPath: path))
+    }
+}
+
+/// The window on a dark backdrop with room for a caption above it. The slow parts, glow and shadow, are drawn once.
+private final class Stage: @unchecked Sendable {
+    private let width: Int, height: Int, firstWidth: Int, firstHeight: Int
+    private let backdrop: CGImage, shadow: CGImage, whole: CGImage
+    private static let margin = 140
+
+    init(width: Int, height: Int, window: CGImage) {
+        self.width = width; self.height = height; firstWidth = window.width; firstHeight = window.height
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        func canvas(_ w: Int, _ h: Int, _ paint: (CGContext) -> Void) -> CGImage {
+            let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+            paint(context)
+            return context.makeImage()!
+        }
+        let back = canvas(width, height) { context in
+            context.setFillColor(CGColor(srgbRed: 0.035, green: 0.03, blue: 0.055, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            for (x, y, radius, r, g, b, a) in [(1280.0, -200.0, 1500.0, 0.95, 0.42, 0.24, 0.55), (200, 1500, 1300, 0.32, 0.22, 0.62, 0.40), (2400, 1500, 1200, 0.20, 0.25, 0.70, 0.30)] {
+                let colors = [CGColor(srgbRed: r, green: g, blue: b, alpha: a), CGColor(srgbRed: r, green: g, blue: b, alpha: 0)] as CFArray
+                context.drawRadialGradient(CGGradient(colorsSpace: space, colors: colors, locations: [0, 1])!, startCenter: CGPoint(x: x, y: y), startRadius: 0,
+                                           endCenter: CGPoint(x: x, y: y), endRadius: radius, options: [])
+            }
+        }
+        let m = Self.margin
+        let drop = canvas(window.width + 2 * m, window.height + 2 * m) { context in
+            context.setShadow(offset: CGSize(width: 0, height: -30), blur: 90, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.7))
+            context.addPath(CGPath(roundedRect: CGRect(x: m - 1, y: m - 1, width: window.width + 2, height: window.height + 2), cornerWidth: 33, cornerHeight: 33, transform: nil))
+            context.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.22, alpha: 1)); context.fillPath()
+        }
+        backdrop = back; shadow = drop
+        let box = Self.box(window, width, height)
+        whole = canvas(width, height) { $0.draw(back, in: CGRect(x: 0, y: 0, width: width, height: height)); $0.draw(drop, in: box.insetBy(dx: -CGFloat(m), dy: -CGFloat(m))) }
+    }
+
+    private static func box(_ image: CGImage, _ width: Int, _ height: Int) -> CGRect {
+        CGRect(x: (width - image.width) / 2, y: height - 200 - image.height, width: image.width, height: image.height)
+    }
+
+    func draw(_ image: CGImage, in context: CGContext) {
+        let full = CGRect(x: 0, y: 0, width: width, height: height), box = Self.box(image, width, height), m = CGFloat(Self.margin)
+        context.setBlendMode(.copy)
+        if image.width == firstWidth, image.height == firstHeight { context.draw(whole, in: full); context.setBlendMode(.normal) } else {
+            context.draw(backdrop, in: full)
+            context.setBlendMode(.normal)
+            // Only the middle stretches, so the corners keep their shape at any width.
+            let cap = m + 80, area = box.insetBy(dx: -m, dy: -m), wide = CGFloat(shadow.width), tall = CGFloat(shadow.height)
+            for (from, to) in [(CGRect(x: 0, y: 0, width: cap, height: tall), CGRect(x: area.minX, y: area.minY, width: cap, height: area.height)),
+                               (CGRect(x: cap, y: 0, width: wide - 2 * cap, height: tall), CGRect(x: area.minX + cap, y: area.minY, width: area.width - 2 * cap, height: area.height)),
+                               (CGRect(x: wide - cap, y: 0, width: cap, height: tall), CGRect(x: area.maxX - cap, y: area.minY, width: cap, height: area.height))] {
+                if let part = shadow.cropping(to: from) { context.draw(part, in: to) }
+            }
+        }
+        context.draw(image, in: box)
     }
 }
 #endif
